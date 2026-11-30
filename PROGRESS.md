@@ -167,6 +167,8 @@ The MCP server can now share the hook's configured `RELAY_SESSION_ID`, so
 mailbox tools can operate without prompting the model for a session ID. The
 stdio integration verifies inbox retrieval, acknowledgement, rejection of
 session overrides, and redaction of invalid configured IDs.
+The turn-start notice also flags additional unread mail beyond its first five
+entries and points to the inbox cursor for the next page.
 See the hook guide for the validation details.
 
 ## Resume commands

@@ -97,6 +97,26 @@ it("exchanges correlated messages between independent clients and recovers unrea
         .toEqual(trace.slice(2).map(event => event.id))
       yield* relay.AcknowledgeMessage({ sessionId: reconnected.id, messageId: reply.id })
       expect(yield* relay.GetInbox({ sessionId: reconnected.id })).toEqual([])
+
+      const moreMail = yield* Effect.forEach([1, 2, 3, 4, 5, 6], number => relay.SendMessage({
+        sessionId: alice.id, to: "bob", type: "message", payload: { number }
+      }))
+      const overflow = runHook()
+      expect(overflow.exitCode).toBe(0)
+      const overflowContext = JSON.parse(overflow.stdout.toString()).hookSpecificOutput.additionalContext
+      expect(overflowContext).toContain("More messages are pending.")
+      expect(overflowContext).toContain("afterId")
+      expect(JSON.parse(overflowContext.split("\n").at(-1))).toEqual(
+        moreMail.slice(0, 5).map(({ id, type }) => ({ id, type }))
+      )
+      const nextPage = yield* relay.GetInbox({ sessionId: bob.id, afterId: moreMail[4]!.id })
+      expect(nextPage.map(mail => mail.message.id)).toEqual([moreMail[5]!.id])
+      yield* relay.AcknowledgeMessage({ sessionId: bob.id, messageId: moreMail[0]!.id })
+      const fullPage = JSON.parse(runHook().stdout.toString()).hookSpecificOutput.additionalContext
+      expect(fullPage).not.toContain("More messages are pending.")
+      expect(JSON.parse(fullPage.split("\n").at(-1))).toEqual(
+        moreMail.slice(1).map(({ id, type }) => ({ id, type }))
+      )
     }))
   } finally {
     if (daemon.exitCode === null) await stop(daemon)
