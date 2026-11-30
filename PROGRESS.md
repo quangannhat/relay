@@ -1,12 +1,33 @@
 # Relay implementation progress
 
-Last updated: 2026-11-26
+Last updated: 2026-11-30
 
 Use this file as the pickup note for future sessions. The project brief and
 implementation roadmap are in the conversation that initiated the project;
 this note records the current repository state and the next bounded work.
 
 ## Current state
+
+- Communication-first Phase 0 and Phase 1 foundation: see
+  [docs/adr-001-communication-foundation.md](./docs/adr-001-communication-foundation.md).
+  A separate `Communication` Effect service stores logical agents, execution
+  sessions, immutable messages, mailbox acknowledgements and lifecycle events
+  in the daemon-owned SQLite database. Task APIs are preserved.
+- Daemon RPC and MCP expose registration/discovery, direct messages, requests,
+  correlated replies, bounded unacknowledged inbox retrieval, acknowledgements,
+  bounded lifecycle history, traces and message inspection without a task.
+  Session IDs are local bearer capabilities; no presence or session revocation
+  is claimed. Reading mail does not acknowledge or wake an agent.
+- Independent daemon RPC clients are exercised in
+  `packages/relay-daemon/test/communication.test.ts`, including daemon restart
+  and unread-reply recovery; the official MCP stdio client also exercises the
+  communication tools. These tests are not a demonstration of two different
+  real agent harnesses or asynchronous push.
+- Verification: `bun run build` and `bun test` (25 passing) after the initial
+  slice; rerun after further edits. Existing task tests continue to pass.
+- Next: real cross-harness validation; explicit cancellable mailbox wait
+  (subscribe before durable read, bounded queue); then TUI timeline and
+  presence/expiry/delivery policies only when semantics are validated.
 
 - Bun/TypeScript monorepo with `relay-core`, `relay-daemon`, `relay-mcp`, and
   `relay-tui`.

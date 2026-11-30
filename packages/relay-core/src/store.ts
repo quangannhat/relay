@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite"
 import { Context, Effect, Layer } from "effect"
 import type { McpMetrics, McpToolMetric, RelayEvent, Repository, Task, TaskId } from "./domain.js"
+import type { Agent, AgentSession, CommunicationEvent, Mail, Message } from "./communication.js"
 
 type TaskRow = Omit<Task, "dependencies" | "progress" | "artifacts"> & {
   dependencies: string; progress: string; artifacts: string
@@ -36,7 +37,17 @@ export class Store extends Context.Tag("relay/Store")<Store, {
   readonly claimTask: (id: TaskId, actor: string, now: number) => Effect.Effect<{ task: Task; event: RelayEvent } | undefined>
   readonly listEvents: (afterId?: number) => Effect.Effect<ReadonlyArray<RelayEvent>>
   readonly recordMcpToolCall: (tool: string, requestCharacters: number, responseCharacters: number, now: number) => Effect.Effect<void>
-  readonly getMcpMetrics: () => Effect.Effect<McpMetrics>
+    readonly getMcpMetrics: () => Effect.Effect<McpMetrics>
+    readonly registerAgent: (id: string, name: string, sessionId: string, now: number) => Effect.Effect<AgentSession>
+    readonly listAgents: () => Effect.Effect<ReadonlyArray<Agent>>
+    readonly getAgent: (id: string) => Effect.Effect<Agent | undefined>
+    readonly agentForSession: (id: string) => Effect.Effect<string | undefined>
+    readonly saveMessage: (message: Message) => Effect.Effect<Message>
+    readonly getMessage: (id: string) => Effect.Effect<Message | undefined>
+    readonly inbox: (agentId: string, afterId: string | undefined, limit: number) => Effect.Effect<ReadonlyArray<Mail>>
+    readonly acknowledge: (agentId: string, messageId: string, now: number) => Effect.Effect<boolean>
+    readonly communicationEvents: (afterId: number | undefined, limit: number) => Effect.Effect<ReadonlyArray<CommunicationEvent>>
+    readonly traceEvents: (traceId: string, limit: number) => Effect.Effect<ReadonlyArray<CommunicationEvent>>
 }>() {}
 
 export const StoreLive = (file = "relay.db") => Layer.scoped(
@@ -71,6 +82,29 @@ export const StoreLive = (file = "relay.db") => Layer.scoped(
           estimated_tokens_saved INTEGER NOT NULL,
           last_called_at INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS agents (
+          id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS agent_sessions (
+          id TEXT PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES agents(id), created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS messages (
+          sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
+          trace_id TEXT NOT NULL, causation_id TEXT, correlation_id TEXT,
+          sender TEXT NOT NULL REFERENCES agents(id), recipient TEXT NOT NULL REFERENCES agents(id),
+          type TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS mailboxes (
+          message_id TEXT PRIMARY KEY REFERENCES messages(id), agent_id TEXT NOT NULL REFERENCES agents(id),
+          acknowledged_at INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS mailboxes_agent ON mailboxes(agent_id, acknowledged_at);
+        CREATE TABLE IF NOT EXISTS communication_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL,
+          message_id TEXT NOT NULL REFERENCES messages(id), trace_id TEXT NOT NULL,
+          agent_id TEXT NOT NULL, created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS communication_events_trace ON communication_events(trace_id, id);
       `)
       const taskColumns = db.query("PRAGMA table_info(tasks)").all() as Array<{ name: string }>
       if (!taskColumns.some(column => column.name === "revision")) {
@@ -209,9 +243,79 @@ export const StoreLive = (file = "relay.db") => Layer.scoped(
         byTool: []
       })
     })
+    const messageFromRow = (row: any): Message => ({
+      id: row.id, traceId: row.trace_id, causationId: row.causation_id,
+      correlationId: row.correlation_id, from: row.sender, to: row.recipient,
+      type: row.type, payload: JSON.parse(row.payload), createdAt: row.created_at
+    })
+    const registerAgent = (id: string, name: string, sessionId: string, now: number) => Effect.sync(() => {
+      db.transaction(() => {
+        db.query("INSERT INTO agents (id, name, created_at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name").run(id, name, now)
+        db.query("INSERT INTO agent_sessions VALUES (?, ?, ?)").run(sessionId, id, now)
+      })()
+      return { id: sessionId, agentId: id, createdAt: now }
+    })
+    const listAgents = () => Effect.sync(() =>
+      db.query("SELECT id, name, created_at AS createdAt FROM agents ORDER BY id").all() as Agent[])
+    const getAgent = (id: string) => Effect.sync(() =>
+      db.query("SELECT id, name, created_at AS createdAt FROM agents WHERE id = ?").get(id) as Agent | undefined)
+    const agentForSession = (id: string) => Effect.sync(() =>
+      (db.query("SELECT agent_id FROM agent_sessions WHERE id = ?").get(id) as { agent_id: string } | null)?.agent_id)
+    const getMessage = (id: string) => Effect.sync(() => {
+      const row = db.query("SELECT * FROM messages WHERE id = ?").get(id)
+      return row ? messageFromRow(row) : undefined
+    })
+    const appendCommunicationEvent = (type: CommunicationEvent["type"], message: Message, agentId: string, now: number) =>
+      db.query("INSERT INTO communication_events (type, message_id, trace_id, agent_id, created_at) VALUES (?, ?, ?, ?, ?)")
+        .run(type, message.id, message.traceId, agentId, now)
+    const saveMessage = (message: Message) => Effect.sync(() => {
+      db.transaction(() => {
+        db.query(`INSERT INTO messages
+          (id, trace_id, causation_id, correlation_id, sender, recipient, type, payload, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(message.id, message.traceId, message.causationId,
+          message.correlationId, message.from, message.to, message.type, JSON.stringify(message.payload), message.createdAt)
+        db.query("INSERT INTO mailboxes VALUES (?, ?, NULL)").run(message.id, message.to)
+        appendCommunicationEvent("MessagePersisted", message, message.from, message.createdAt)
+        if (message.type === "reply" && message.causationId &&
+          (db.query("SELECT COUNT(*) AS count FROM messages WHERE causation_id = ? AND type = 'reply'")
+            .get(message.causationId) as { count: number }).count === 1) {
+          const original = db.query("SELECT * FROM messages WHERE id = ?").get(message.causationId)
+          if (original) appendCommunicationEvent("RequestResolved", messageFromRow(original), message.from, message.createdAt)
+        }
+      })()
+      return message
+    })
+    const inbox = (agentId: string, afterId: string | undefined, limit: number) => Effect.sync(() => {
+      const cursor = afterId
+        ? (db.query("SELECT sequence FROM messages WHERE id = ?").get(afterId) as { sequence: number } | null)?.sequence
+        : 0
+      // Unknown cursors must not silently skip or rewind mail.
+      if (cursor === undefined) return []
+      return db.query(`SELECT m.*, b.acknowledged_at FROM messages m JOIN mailboxes b ON b.message_id = m.id
+        WHERE b.agent_id = ? AND b.acknowledged_at IS NULL AND m.sequence > ?
+        ORDER BY m.sequence LIMIT ?`).all(agentId, cursor, limit)
+        .map((row: any) => ({ message: messageFromRow(row), acknowledgedAt: row.acknowledged_at })) as Mail[]
+    })
+    const acknowledge = (agentId: string, messageId: string, now: number) => Effect.sync(() => db.transaction(() => {
+      const changed = db.query("UPDATE mailboxes SET acknowledged_at = ? WHERE message_id = ? AND agent_id = ? AND acknowledged_at IS NULL")
+        .run(now, messageId, agentId)
+      if (!changed.changes) return false
+      const row = db.query("SELECT * FROM messages WHERE id = ?").get(messageId)
+      appendCommunicationEvent("MessageAcknowledged", messageFromRow(row), agentId, now)
+      return true
+    })())
+    const communicationEvents = (afterId: number | undefined, limit: number) => Effect.sync(() =>
+      db.query(`SELECT id, type, message_id AS messageId, trace_id AS traceId,
+        agent_id AS agentId, created_at AS createdAt FROM communication_events
+        WHERE id > ? ORDER BY id LIMIT ?`).all(afterId ?? 0, limit) as CommunicationEvent[])
+    const traceEvents = (traceId: string, limit: number) => Effect.sync(() =>
+      db.query(`SELECT id, type, message_id AS messageId, trace_id AS traceId,
+        agent_id AS agentId, created_at AS createdAt FROM communication_events
+        WHERE trace_id = ? ORDER BY id LIMIT ?`).all(traceId, limit) as CommunicationEvent[])
     return Store.of({
       addRepository, listRepositories, saveTaskAndEvent, saveTasksAndEvents, listTasks, getTask, claimTask, listEvents,
-      recordMcpToolCall, getMcpMetrics
+      recordMcpToolCall, getMcpMetrics, registerAgent, listAgents, getAgent, agentForSession,
+      saveMessage, getMessage, inbox, acknowledge, communicationEvents, traceEvents
     })
   }))
 )

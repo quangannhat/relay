@@ -2,6 +2,7 @@ import { RpcSerialization, RpcServer } from "@effect/rpc"
 import { NodeSocketServer } from "@effect/platform-node"
 import { Effect, Layer, Option, Queue, Schema, Stream } from "effect"
 import { Coordination, CoordinationLive } from "relay-core/engine"
+import { Communication, CommunicationLive } from "relay-core/communication"
 import { StoreLive } from "relay-core"
 import { Conflict, InvalidTransition, NotFound } from "relay-core/errors"
 import type { TaskId } from "relay-core/domain"
@@ -18,10 +19,20 @@ const encodeError = (error: NotFound | Conflict | InvalidTransition): Schema.Sch
 
 const handlers = RelayRpc.toLayer(Effect.gen(function* () {
   const relay = yield* Coordination
+  const communication = yield* Communication
   const mapError = <A>(effect: Effect.Effect<A, NotFound | Conflict | InvalidTransition>) =>
     Effect.mapError(effect, encodeError)
 
   return {
+    RegisterAgent: ({ agentId, name }) => mapError(communication.register(agentId, name)),
+    DiscoverAgents: () => communication.discover(),
+    SendMessage: ({ sessionId, to, type, payload }) => mapError(communication.send(sessionId, to, type, payload)),
+    ReplyMessage: ({ sessionId, replyTo, payload }) => mapError(communication.reply(sessionId, replyTo, payload)),
+    GetInbox: ({ sessionId, afterId, limit }) => mapError(communication.inbox(sessionId, afterId, limit)),
+    AcknowledgeMessage: ({ sessionId, messageId }) => mapError(communication.acknowledge(sessionId, messageId)),
+    CommunicationHistory: ({ afterId, limit }) => mapError(communication.history(afterId, limit)),
+    TraceMessages: ({ traceId, limit }) => mapError(communication.trace(traceId, limit)),
+    InspectMessage: ({ messageId }) => mapError(communication.inspect(messageId)),
     RegisterRepository: ({ name, paths }) => relay.registerRepository(name, paths),
     ListRepositories: () => relay.listRepositories(),
     CreateTask: input => mapError(relay.createTask(input, input.actor)),
@@ -56,7 +67,7 @@ const handlers = RelayRpc.toLayer(Effect.gen(function* () {
 export const RelayRpcServerLive = (socketPath: string, database = "relay.db") =>
   RpcServer.layer(RelayRpc).pipe(
     Layer.provide(handlers),
-    Layer.provide(CoordinationLive),
+    Layer.provide(Layer.merge(CoordinationLive, CommunicationLive)),
     Layer.provide(StoreLive(database)),
     Layer.provide(RpcServer.layerProtocolSocketServer),
     Layer.provide(RpcSerialization.layerNdjson),

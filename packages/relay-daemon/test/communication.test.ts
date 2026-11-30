@@ -1,0 +1,79 @@
+import { expect, it } from "bun:test"
+import { Effect, Schedule } from "effect"
+import { spawn } from "node:child_process"
+import { rmSync } from "node:fs"
+import { join } from "node:path"
+import { RelayRpcClient, RelayRpcClientLive } from "../src/client.js"
+
+it("exchanges correlated messages between independent clients and recovers unread mail after restart", async () => {
+  const directory = join(process.cwd(), `.relay-daemon-${crypto.randomUUID()}`)
+  const socket = join(directory, "relay.sock")
+  const database = join(directory, "relay.db")
+  const start = () => spawn(process.execPath, ["packages/relay-daemon/src/main.ts"], {
+    cwd: process.cwd(), env: { ...process.env, RELAY_SOCKET: socket, RELAY_DB: database },
+    stdio: ["ignore", "ignore", "ignore"]
+  })
+  const stop = async (child: ReturnType<typeof start>) => {
+    const exited = new Promise<void>(resolve => child.once("exit", () => resolve()))
+    child.kill("SIGTERM")
+    await exited
+  }
+  const client = <A>(fn: (relay: typeof RelayRpcClient.Service) => Effect.Effect<A, any, never>) =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const relay = yield* RelayRpcClient
+      return yield* fn(relay)
+    }).pipe(Effect.provide(RelayRpcClientLive(socket)))))
+  const ready = <A, E>(effect: Effect.Effect<A, E>) =>
+    effect.pipe(Effect.retry({ schedule: Schedule.spaced("100 millis").pipe(Schedule.compose(Schedule.recurs(30))) }))
+  let daemon = start()
+  try {
+    const alice = await client(relay => ready(relay.RegisterAgent({ agentId: "alice", name: "Alice" })))
+    const bob = await client(relay => relay.RegisterAgent({ agentId: "bob", name: "Bob" }))
+    const request = await client(relay => Effect.gen(function* () {
+      expect((yield* relay.DiscoverAgents(undefined)).map(agent => agent.id)).toEqual(["alice", "bob"])
+      return yield* relay.SendMessage({
+        sessionId: alice.id, to: "bob", type: "request", payload: { question: "status?" }
+      })
+    }))
+    expect(request.correlationId).toBe(request.id)
+    const reply = await client(relay => Effect.gen(function* () {
+      const inbox = yield* relay.GetInbox({ sessionId: bob.id, limit: 1 })
+      expect(inbox.map(mail => mail.message.id)).toEqual([request.id])
+      expect((yield* relay.GetInbox({ sessionId: bob.id }))[0]?.message.id).toBe(request.id)
+      const invalidLimit = yield* relay.GetInbox({ sessionId: bob.id, limit: 101 }).pipe(Effect.either)
+      expect(invalidLimit._tag).toBe("Left")
+      const wrongReply = yield* relay.ReplyMessage({
+        sessionId: alice.id, replyTo: request.id, payload: "not addressed to me"
+      }).pipe(Effect.either)
+      expect(wrongReply._tag).toBe("Left")
+      const denied = yield* relay.AcknowledgeMessage({ sessionId: alice.id, messageId: request.id }).pipe(Effect.either)
+      expect(denied._tag).toBe("Left")
+      expect(yield* relay.AcknowledgeMessage({ sessionId: bob.id, messageId: request.id })).toBe(true)
+      expect(yield* relay.AcknowledgeMessage({ sessionId: bob.id, messageId: request.id })).toBe(false)
+      return yield* relay.ReplyMessage({ sessionId: bob.id, replyTo: request.id, payload: { answer: "ready" } })
+    }))
+    expect(reply.traceId).toBe(request.traceId)
+    expect(reply.causationId).toBe(request.id)
+    expect(reply.correlationId).toBe(request.id)
+    await stop(daemon)
+    daemon = start()
+    await client(relay => Effect.gen(function* () {
+      const reconnected = yield* ready(relay.RegisterAgent({ agentId: "alice", name: "Alice" }))
+      const inbox = yield* relay.GetInbox({ sessionId: reconnected.id })
+      expect(inbox.map(mail => mail.message.id)).toEqual([reply.id])
+      const trace = yield* relay.TraceMessages({ traceId: request.traceId })
+      expect((yield* relay.InspectMessage({ messageId: reply.id })).payload).toEqual({ answer: "ready" })
+      expect((yield* relay.GetInbox({ sessionId: reconnected.id, afterId: reply.id }))).toEqual([])
+      expect(trace.map(event => event.type)).toEqual([
+        "MessagePersisted", "MessageAcknowledged", "MessagePersisted", "RequestResolved"
+      ])
+      expect((yield* relay.CommunicationHistory({ afterId: trace[1]!.id, limit: 2 })).map(event => event.id))
+        .toEqual(trace.slice(2).map(event => event.id))
+      yield* relay.AcknowledgeMessage({ sessionId: reconnected.id, messageId: reply.id })
+      expect(yield* relay.GetInbox({ sessionId: reconnected.id })).toEqual([])
+    }))
+  } finally {
+    if (daemon.exitCode === null) await stop(daemon)
+    rmSync(directory, { recursive: true, force: true })
+  }
+}, 20_000)

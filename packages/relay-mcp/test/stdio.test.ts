@@ -44,6 +44,26 @@ it("interoperates with the official MCP TypeScript client over stdio", async () 
 
     const call = (name: string, args: Record<string, unknown> = {}) =>
       client.callTool({ name, arguments: args })
+    expect(tools.map(tool => tool.name)).toContain("get_inbox")
+    const agentA = await call("register_agent", { agentId: "mcp-a", name: "Agent A" })
+    const agentB = await call("register_agent", { agentId: "mcp-b", name: "Agent B" })
+    const sessionA = agentA.structuredContent!.id as string
+    const sessionB = agentB.structuredContent!.id as string
+    expect((await call("discover_agents")).structuredContent!.agents).toHaveLength(2)
+    const sent = await call("send_message", {
+      sessionId: sessionA, to: "mcp-b", type: "request", payload: { question: "ready?" }
+    })
+    expect(sent.isError).toBe(false)
+    const messageId = sent.structuredContent!.id as string
+    const mail = await call("get_inbox", { sessionId: sessionB })
+    expect((mail.structuredContent!.messages as Array<{ message: { id: string } }>)[0]!.message.id).toBe(messageId)
+    expect((await call("acknowledge_message", { sessionId: sessionB, messageId })).structuredContent!.acknowledged).toBe(true)
+    const answered = await call("reply_message", {
+      sessionId: sessionB, replyTo: messageId, payload: { answer: "yes" }
+    })
+    expect(answered.structuredContent!.correlationId).toBe(messageId)
+    expect((await call("get_inbox", { sessionId: sessionA })).structuredContent!.messages).toHaveLength(1)
+    expect((await call("trace_messages", { traceId: messageId })).structuredContent!.events).toHaveLength(4)
     const registered = await call("register_repository", {
       name: "mcp-integration", paths: ["/tmp/mcp-integration"]
     })
