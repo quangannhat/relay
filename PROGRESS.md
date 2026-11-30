@@ -34,9 +34,14 @@ this note records the current repository state and the next bounded work.
   daemon. OpenCode waited in its inbox, Claude Code sent a task-free request,
   OpenCode replied, and Claude Code retrieved the reply. SQLite confirmed
   that the reply referenced the original request and shared its trace and
-  correlation IDs. A local fixture supplied scripted model responses, so
-  the check covered harness tool execution and Relay delivery. Model tool
-  selection and unsolicited wake-up remain unverified.
+  correlation IDs. The initial run used scripted model responses.
+- A subsequent model-driven exchange passed with the same harness versions
+  and a local Qwen3-4B-Instruct-2507 model served by llama.cpp (b12855).
+  Both harnesses chose their Relay tools and arguments automatically from
+  five tools exposed for the exercise. Claude Code sent a request,
+  OpenCode received it through `wait_for_inbox` and called `reply_message`,
+  and Claude Code received the expected reply in its own inbox wait.
+  The SQLite records confirmed causation, trace, and correlation IDs.
 - The TUI shows a bounded communication timeline (`c`) and the oldest
   requests awaiting a reply (`p`). Both views refresh from the daemon while
   open. Acknowledging a request leaves it pending until the first reply.
@@ -147,8 +152,10 @@ already-open RPC client resumes its task event stream across a daemon restart.
 The task board supports combined status, priority, and repository filters.
 New tasks use the selected repository when one is selected.
 
-Consider decisions and extra task operations when actual workflows require
-them.
+The next communication milestone is to test how a harness can surface
+incoming mail at an execution boundary. Measure delivery on that path before
+defining presence, expiry, or selective delivery. Keep task-board additions
+driven by concrete workflow needs.
 
 ## Resume commands
 
