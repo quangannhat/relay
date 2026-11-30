@@ -68,6 +68,10 @@ tool schemas, system prompts, and other conversation context are excluded.
 
 ## Run
 
+From this checkout, run `/relay-setup` in Claude Code or ask OpenCode to
+load the [`relay-setup` skill](./.claude/skills/relay-setup/SKILL.md).
+It covers daemon setup, connecting MCP, and registering or resuming an agent.
+
 Requires Bun 1.1+.
 
 See [PROGRESS.md](./PROGRESS.md) for the implementation handoff, verification
