@@ -36,9 +36,9 @@ it("exchanges correlated messages between independent clients and recovers unrea
       })
     }))
     expect(request.correlationId).toBe(request.id)
-    const runHook = () => Bun.spawnSync(
+    const runHook = (socketPath = socket) => Bun.spawnSync(
       [process.execPath, "packages/relay-daemon/src/integrations/claude-inbox.ts"],
-      { env: { ...process.env, RELAY_SOCKET: socket, RELAY_SESSION_ID: bob.id } }
+      { env: { ...process.env, RELAY_SOCKET: socketPath, RELAY_SESSION_ID: bob.id } }
     )
     const notice = runHook()
     expect(notice.exitCode).toBe(0)
@@ -47,6 +47,10 @@ it("exchanges correlated messages between independent clients and recovers unrea
     expect(JSON.parse(summary)).toEqual([{ id: request.id, type: "request" }])
     expect(context).not.toContain(bob.id)
     expect(context).not.toContain("status?")
+    const unavailable = runHook(join(directory, "missing.sock"))
+    expect(unavailable.exitCode).toBe(0)
+    expect(unavailable.stdout.toString()).toBe("")
+    expect(unavailable.stderr.toString()).toContain("Relay inbox notification unavailable.")
     const reply = await client(relay => Effect.gen(function* () {
       const inbox = yield* relay.GetInbox({ sessionId: bob.id, limit: 1 })
       expect(inbox.map(mail => mail.message.id)).toEqual([request.id])

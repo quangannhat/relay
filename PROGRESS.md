@@ -156,9 +156,10 @@ The opt-in [Claude Code inbox hook](./docs/claude-code-inbox.md) surfaces
 pending message IDs and types at user prompt submission. A Claude Code
 2.1.332 smoke check captured the notice in the model request on two turns and
 verified that the session ID and payload stayed out of the request. The hook
-leaves acknowledgement to the receiver. The next communication milestone is
-to measure delivery at this boundary before defining presence, expiry, or
-selective delivery. Keep task-board additions
+leaves acknowledgement to the receiver. A turn-start benchmark measured
+about 400 ms of median overhead for a healthy inbox. Skipping retries in the
+one-shot hook reduced median time to the model request from 2,705 ms to
+694 ms when the socket was missing. Keep task-board additions
 driven by concrete workflow needs.
 
 ## Resume commands

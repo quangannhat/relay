@@ -12,9 +12,12 @@ export class RelayRpcClient extends Context.Tag("relay/RpcClient")<
   RelayRpcClientService
 >() {}
 
-export const RelayRpcClientLive = (socketPath: string) =>
+export const RelayRpcClientLive = (
+  socketPath: string,
+  { retryTransientErrors = true }: { retryTransientErrors?: boolean } = {}
+) =>
   Layer.scoped(RelayRpcClient, RpcClient.make(RelayRpc)).pipe(
-    Layer.provide(RpcClient.layerProtocolSocket({ retryTransientErrors: true })),
+    Layer.provide(RpcClient.layerProtocolSocket({ retryTransientErrors })),
     Layer.provide(RpcSerialization.layerNdjson),
     Layer.provide(NodeSocket.layerNet({ path: socketPath }))
   )

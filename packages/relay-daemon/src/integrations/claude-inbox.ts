@@ -8,7 +8,7 @@ if (sessionId) {
     const relay = yield* RelayRpcClient
     return yield* relay.GetInbox({ sessionId, limit: 5 })
   }).pipe(
-    Effect.provide(RelayRpcClientLive(relaySocketPath())),
+    Effect.provide(RelayRpcClientLive(relaySocketPath(), { retryTransientErrors: false })),
     Effect.scoped,
     Effect.timeout("1 second")
   )
