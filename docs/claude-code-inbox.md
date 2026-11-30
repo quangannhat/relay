@@ -9,7 +9,9 @@ tool to read a message when it is relevant.
 2. Register the receiving agent through Relay. Set `RELAY_SESSION_ID` to the
    returned session ID in the environment that launches Claude Code. Keep
    the session ID out of prompts and settings files. Set `RELAY_SOCKET` there
-   as well if the daemon uses a custom socket.
+   as well if the daemon uses a custom socket. Pass the same session to the
+   Relay MCP server through its `env` configuration so the model can read
+   and acknowledge mail without handling the session ID.
 3. Add this entry to your Claude Code settings, substituting the absolute
    path to your Relay checkout. Bun must be on Claude Code's `PATH`.
 
@@ -30,6 +32,24 @@ tool to read a message when it is relevant.
   }
 }
 ```
+
+In the Claude Code MCP configuration, add this `env` entry to the Relay
+server. Claude Code expands the environment reference when it launches the
+server. Add the same mapping for `RELAY_SOCKET` if you use a custom path.
+
+```json
+{
+  "env": {
+    "RELAY_SESSION_ID": "${RELAY_SESSION_ID}"
+  }
+}
+```
+
+With a configured session, ask Claude Code to call `acknowledge_message`
+with the message ID and confirm the tool result. The same configuration
+supplies the session for sending, replying, reading, and waiting for mail.
+Without a configured MCP session, those tools require the session ID returned
+by Relay registration.
 
 The hook reads the inbox with a one-second deadline and lets the turn
 continue if Relay is unavailable. Fetching a notice leaves the message
@@ -56,9 +76,11 @@ the acknowledgement tool for that message, and received a successful result.
 SQLite recorded exactly one acknowledgement event and the next resumed turn
 carried no fresh notice. This was one successful run with explicit prompting.
 
-For a similar workflow, ask Claude Code to read the message from the notice
-and then call `acknowledge_message` with the session ID returned by its Relay
-registration. Ask it to confirm acknowledgement from the tool result.
+With the MCP session configured as above, a subsequent run also read and
+acknowledged the message in one turn without registering again or passing a
+session ID to the tools. That run still named `acknowledge_message` in the
+prompt.
+
 
 ## Turn-start measurements
 

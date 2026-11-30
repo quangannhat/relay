@@ -97,6 +97,10 @@ const GetMetrics = Tool.make("get_metrics", {
   description: "Show persisted MCP call counts and estimated tokens saved versus sending the full Relay workspace snapshot. Estimates use 4 characters per token."
 }).annotate(Tool.Readonly, true).annotate(Tool.Destructive, false).annotate(Tool.Idempotent, true).annotate(Tool.OpenWorld, false)
 
+const configuredSessionId = process.env.RELAY_SESSION_ID || undefined
+const SessionParameters = { sessionId: configuredSessionId ? Schema.optional(Schema.String) : Schema.String }
+const configuredSessionDescription = configuredSessionId ? " Uses the configured Relay session. Omit sessionId." : ""
+
 const RegisterAgent = Tool.make("register_agent", {
   ...Results,
   description: "Register or reconnect a durable logical agent. Save the returned sessionId for sending and reading mail.",
@@ -106,33 +110,33 @@ const DiscoverAgents = Tool.make("discover_agents", {
   ...Results, description: "List registered logical agents; registration does not imply live presence."
 }).annotate(Tool.Readonly, true)
 const SendMessage = Tool.make("send_message", {
-  ...Results, description: "Persist a direct message or request without a task. Does not wake the recipient.",
+  ...Results, description: "Persist a direct message or request without a task. Does not wake the recipient." + configuredSessionDescription,
   parameters: {
-    sessionId: Schema.String, to: Schema.String,
+    ...SessionParameters, to: Schema.String,
     type: Schema.Literal("message", "request"), payload: Schema.Unknown
   }
 })
 const ReplyMessage = Tool.make("reply_message", {
-  ...Results, description: "Reply to a request addressed to your agent; correlation and trace are derived automatically.",
-  parameters: { sessionId: Schema.String, replyTo: Schema.String, payload: Schema.Unknown }
+  ...Results, description: "Reply to a request addressed to your agent; correlation and trace are derived automatically." + configuredSessionDescription,
+  parameters: { ...SessionParameters, replyTo: Schema.String, payload: Schema.Unknown }
 })
 const InboxParameters = {
-  sessionId: Schema.String,
+  ...SessionParameters,
   afterId: Schema.optional(Schema.String),
   limit: Schema.optional(Schema.Number)
 }
 
 const GetInbox = Tool.make("get_inbox", {
-  ...Results, description: "Retrieve up to 100 unacknowledged messages; afterId is an optional mailbox cursor. Reading does not acknowledge.",
+  ...Results, description: "Retrieve up to 100 unacknowledged messages; afterId is an optional mailbox cursor. Reading does not acknowledge." + configuredSessionDescription,
   parameters: InboxParameters
 }).annotate(Tool.Readonly, true)
 const WaitForInbox = Tool.make("wait_for_inbox", {
-  ...Results, description: "Wait for unacknowledged mail. Returns an empty messages array on timeout (default 30 seconds).",
+  ...Results, description: "Wait for unacknowledged mail. Returns an empty messages array on timeout (default 30 seconds)." + configuredSessionDescription,
   parameters: { ...InboxParameters, timeoutMs: Schema.optional(InboxWaitTimeout) }
 }).annotate(Tool.Readonly, true)
 const AcknowledgeMessage = Tool.make("acknowledge_message", {
-  ...Results, description: "Mark one received message acknowledged; returns false when already acknowledged.",
-  parameters: { sessionId: Schema.String, messageId: Schema.String }
+  ...Results, description: "Mark one received message acknowledged; returns false when already acknowledged." + configuredSessionDescription,
+  parameters: { ...SessionParameters, messageId: Schema.String }
 })
 const CommunicationHistory = Tool.make("communication_history", {
   ...Results, description: "Inspect bounded durable communication lifecycle events by cursor.",
@@ -169,28 +173,41 @@ const handlers = RelayToolkit.toLayer(Effect.gen(function* () {
         onFailure: error => record(tool, input, { error: error instanceof Error ? error.message : String(error) }),
         onSuccess: output => record(tool, input, output)
       }),
-      Effect.mapError(error => ({
-      message: error instanceof Error && Object.keys(error).length === 0
-        ? error.message
-        : JSON.stringify(error)
-      }))
+      Effect.mapError(error => {
+        const message = error instanceof Error && Object.keys(error).length === 0
+          ? error.message
+          : JSON.stringify(error)
+        const configuredIdInError = configuredSessionId && JSON.stringify(configuredSessionId).slice(1, -1)
+        return { message: configuredIdInError ? message.replaceAll(configuredIdInError, "[configured session]") : message }
+      })
     )
+  const withSession = <Input extends { sessionId?: string }, A, E>(
+    input: Input,
+    call: (payload: Input & { sessionId: string }) => Effect.Effect<A, E>
+  ): Effect.Effect<A, E | Error> => {
+    if (configuredSessionId && input.sessionId !== undefined) {
+      return Effect.fail(new Error("Omit sessionId when Relay has a configured session."))
+    }
+    const sessionId = configuredSessionId ?? input.sessionId
+    if (sessionId === undefined) return Effect.fail(new Error("A Relay session ID is required."))
+    return call({ ...input, sessionId })
+  }
   return {
   register_agent: (input: Tool.Parameters<typeof RegisterAgent>) =>
     safely("register_agent", input, relay.RegisterAgent(input)),
   discover_agents: () =>
     safely("discover_agents", {}, relay.DiscoverAgents(undefined).pipe(Effect.map(agents => ({ agents })))),
   send_message: (input: Tool.Parameters<typeof SendMessage>) =>
-    safely("send_message", input, relay.SendMessage(input)),
+    safely("send_message", input, withSession(input, relay.SendMessage)),
   reply_message: (input: Tool.Parameters<typeof ReplyMessage>) =>
-    safely("reply_message", input, relay.ReplyMessage(input)),
+    safely("reply_message", input, withSession(input, relay.ReplyMessage)),
   get_inbox: (input: Tool.Parameters<typeof GetInbox>) =>
-    safely("get_inbox", input, relay.GetInbox(input).pipe(Effect.map(messages => ({ messages })))),
+    safely("get_inbox", input, withSession(input, relay.GetInbox).pipe(Effect.map(messages => ({ messages })))),
   wait_for_inbox: (input: Tool.Parameters<typeof WaitForInbox>) =>
-    safely("wait_for_inbox", input, relay.WaitForInbox({ ...input, timeoutMs: input.timeoutMs ?? 30_000 })
+    safely("wait_for_inbox", input, withSession({ ...input, timeoutMs: input.timeoutMs ?? 30_000 }, relay.WaitForInbox)
       .pipe(Effect.map(messages => ({ messages })))),
   acknowledge_message: (input: Tool.Parameters<typeof AcknowledgeMessage>) =>
-    safely("acknowledge_message", input, relay.AcknowledgeMessage(input).pipe(Effect.map(acknowledged => ({ acknowledged })))),
+    safely("acknowledge_message", input, withSession(input, relay.AcknowledgeMessage).pipe(Effect.map(acknowledged => ({ acknowledged })))),
   communication_history: (input: Tool.Parameters<typeof CommunicationHistory>) =>
     safely("communication_history", input, relay.CommunicationHistory(input).pipe(Effect.map(events => ({ events })))),
   trace_messages: (input: Tool.Parameters<typeof TraceMessages>) =>

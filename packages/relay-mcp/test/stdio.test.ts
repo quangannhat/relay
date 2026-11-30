@@ -23,21 +23,31 @@ it("interoperates with the official MCP TypeScript client over stdio", async () 
   }
 
   const client = new Client({ name: "relay-mcp-integration-test", version: "0.1.0" })
-  const transport = new StdioClientTransport({
+  const transport = (sessionId = "") => new StdioClientTransport({
     command: process.execPath,
     args: ["packages/relay-mcp/src/main.ts"],
     cwd: process.cwd(),
     env: {
       ...(process.env as Record<string, string>),
       RELAY_DB: databasePath,
-      RELAY_SOCKET: socketPath
+      RELAY_SOCKET: socketPath,
+      RELAY_SESSION_ID: sessionId
     },
     stderr: "inherit"
   })
+  const withSessionClient = async (sessionId: string, check: (client: Client) => Promise<void>) => {
+    const configured = new Client({ name: "relay-mcp-configured-session-test", version: "0.1.0" })
+    try {
+      await configured.connect(transport(sessionId))
+      await check(configured)
+    } finally {
+      await configured.close()
+    }
+  }
 
   try {
     await waitForSocket()
-    await client.connect(transport)
+    await client.connect(transport())
     const { tools } = await client.listTools()
     expect(tools.map(tool => tool.name)).toContain("wait_for_event")
     expect(tools.map(tool => tool.name)).toContain("get_metrics")
@@ -68,7 +78,27 @@ it("interoperates with the official MCP TypeScript client over stdio", async () 
     expect((await call("wait_for_inbox", { sessionId: sessionB, afterId: messageId, timeoutMs: 20 })).structuredContent)
       .toEqual({ messages: [] })
     expect((mail.structuredContent!.messages as Array<{ message: { id: string } }>)[0]!.message.id).toBe(messageId)
-    expect((await call("acknowledge_message", { sessionId: sessionB, messageId })).structuredContent!.acknowledged).toBe(true)
+    await withSessionClient(sessionB, async configured => {
+      const { tools } = await configured.listTools()
+      const acknowledge = tools.find(tool => tool.name === "acknowledge_message")
+      expect(acknowledge?.inputSchema.required).toEqual(["messageId"])
+      const getInbox = await configured.callTool({ name: "get_inbox", arguments: {} })
+      expect(getInbox.structuredContent).toEqual(mail.structuredContent)
+      const override = await configured.callTool({
+        name: "get_inbox", arguments: { sessionId: sessionA }
+      })
+      expect(override.isError).toBe(true)
+      const ack = await configured.callTool({ name: "acknowledge_message", arguments: { messageId } })
+      expect(ack.structuredContent).toEqual({ acknowledged: true })
+      expect(JSON.stringify(ack)).not.toContain(sessionB)
+    })
+    expect((await call("acknowledge_message", { sessionId: sessionB, messageId })).structuredContent!.acknowledged).toBe(false)
+    const invalidSession = 'S-invalid-"configured"'
+    await withSessionClient(invalidSession, async configured => {
+      const result = await configured.callTool({ name: "get_inbox", arguments: {} })
+      expect(result.isError).toBe(true)
+      expect(JSON.stringify(result)).not.toContain("S-invalid-")
+    })
     const inboxWaitCalls = async () => {
       const metrics = await call("get_metrics")
       const rows = metrics.structuredContent!.byTool as Array<{ tool: string; calls: number }>
