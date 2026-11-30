@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, Option, PubSub, Queue, Schema } from "effect"
 import { randomUUID } from "node:crypto"
 import { Conflict, NotFound } from "./errors.js"
 import { Store } from "./store.js"
@@ -42,6 +42,8 @@ export const CommunicationEvent = Schema.Struct({
 })
 export type CommunicationEvent = Schema.Schema.Type<typeof CommunicationEvent>
 
+export const InboxWaitTimeout = Schema.Int.pipe(Schema.between(1, 300_000))
+
 export class Communication extends Context.Tag("relay/Communication")<Communication, {
   readonly register: (agentId: string, name: string) => Effect.Effect<AgentSession, Conflict>
   readonly discover: () => Effect.Effect<ReadonlyArray<Agent>>
@@ -50,6 +52,8 @@ export class Communication extends Context.Tag("relay/Communication")<Communicat
   readonly reply: (sessionId: string, replyTo: string, payload: unknown) =>
     Effect.Effect<Message, NotFound | Conflict>
   readonly inbox: (sessionId: string, afterId?: string, limit?: number) =>
+    Effect.Effect<ReadonlyArray<Mail>, NotFound | Conflict>
+  readonly waitForInbox: (sessionId: string, timeoutMs: number, afterId?: string, limit?: number) =>
     Effect.Effect<ReadonlyArray<Mail>, NotFound | Conflict>
   readonly acknowledge: (sessionId: string, messageId: string) =>
     Effect.Effect<boolean, NotFound | Conflict>
@@ -60,6 +64,7 @@ export class Communication extends Context.Tag("relay/Communication")<Communicat
 
 export const CommunicationLive = Layer.effect(Communication, Effect.gen(function* () {
   const store = yield* Store
+  const inboxChanges = yield* PubSub.sliding<void>(1)
   const agentFor = (sessionId: string) => Effect.flatMap(store.agentForSession(sessionId), agentId =>
     agentId ? Effect.succeed(agentId) : Effect.fail(new NotFound({ entity: "session", id: sessionId })))
   const bounded = (limit = 50) =>
@@ -75,6 +80,20 @@ export const CommunicationLive = Layer.effect(Communication, Effect.gen(function
     },
     catch: () => new Conflict({ message: "payload must be JSON and at most 65536 characters" })
   })
+  const inboxReader = (sessionId: string, afterId?: string, limit?: number) => Effect.gen(function* () {
+    const agentId = yield* agentFor(sessionId)
+    if (afterId) {
+      const cursor = yield* store.getMessage(afterId)
+      if (!cursor || cursor.to !== agentId)
+        return yield* Effect.fail(new NotFound({ entity: "mail cursor", id: afterId }))
+    }
+    const count = yield* bounded(limit)
+    return store.inbox(agentId, afterId, count)
+  })
+  const saveMessage = (message: Message) => store.saveMessage(message).pipe(
+    Effect.tap(() => PubSub.publish(inboxChanges, undefined)),
+    Effect.uninterruptible
+  )
   return Communication.of({
     register: (agentId, name) => Effect.gen(function* () {
       if (!agentId.trim() || !name.trim()) return yield* Effect.fail(new Conflict({ message: "agent ID and name are required" }))
@@ -87,7 +106,7 @@ export const CommunicationLive = Layer.effect(Communication, Effect.gen(function
       const recipient = yield* store.getAgent(to)
       if (!recipient) return yield* Effect.fail(new NotFound({ entity: "agent", id: to }))
       const id = `M-${randomUUID()}`
-      return yield* store.saveMessage({
+      return yield* saveMessage({
         id, traceId: id, causationId: null, correlationId: type === "request" ? id : null,
         from, to, type, payload: content, createdAt: Date.now()
       })
@@ -99,21 +118,27 @@ export const CommunicationLive = Layer.effect(Communication, Effect.gen(function
       if (!parent) return yield* Effect.fail(new NotFound({ entity: "message", id: replyTo }))
       if (parent.type !== "request" || parent.to !== from)
         return yield* Effect.fail(new Conflict({ message: "reply target must be a request addressed to this agent" }))
-      return yield* store.saveMessage({
+      return yield* saveMessage({
         id: `M-${randomUUID()}`, traceId: parent.traceId, causationId: parent.id,
         correlationId: parent.correlationId, from, to: parent.from, type: "reply",
         payload: content, createdAt: Date.now()
       })
     }),
-    inbox: (sessionId, afterId, limit) => Effect.gen(function* () {
-      const agentId = yield* agentFor(sessionId)
-      if (afterId) {
-        const cursor = yield* store.getMessage(afterId)
-        if (!cursor || cursor.to !== agentId)
-          return yield* Effect.fail(new NotFound({ entity: "mail cursor", id: afterId }))
-      }
-      return yield* store.inbox(agentId, afterId, yield* bounded(limit))
-    }),
+    inbox: (sessionId, afterId, limit) => Effect.flatten(inboxReader(sessionId, afterId, limit)),
+    waitForInbox: (sessionId, timeoutMs, afterId, limit) => Effect.scoped(Effect.gen(function* () {
+      const read = yield* inboxReader(sessionId, afterId, limit)
+      // Subscribe before reading. A single queued signal suffices because each read
+      // sees all committed mail and the mailbox is the source of truth.
+      const changes = yield* PubSub.subscribe(inboxChanges)
+      const pending = yield* read
+      if (pending.length > 0) return pending
+      const arrived = yield* Queue.take(changes).pipe(
+        Effect.zipRight(read),
+        Effect.repeat({ until: mail => mail.length > 0 }),
+        Effect.timeoutOption(timeoutMs)
+      )
+      return Option.getOrElse(arrived, () => [])
+    })),
     acknowledge: (sessionId, messageId) => Effect.gen(function* () {
       const agentId = yield* agentFor(sessionId)
       const message = yield* store.getMessage(messageId)

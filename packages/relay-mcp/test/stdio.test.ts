@@ -50,19 +50,51 @@ it("interoperates with the official MCP TypeScript client over stdio", async () 
     const sessionA = agentA.structuredContent!.id as string
     const sessionB = agentB.structuredContent!.id as string
     expect((await call("discover_agents")).structuredContent!.agents).toHaveLength(2)
+    expect(tools.map(tool => tool.name)).toContain("wait_for_inbox")
+    expect((await call("wait_for_inbox", { sessionId: sessionB, timeoutMs: 20 })).structuredContent)
+      .toEqual({ messages: [] })
+    const waitingForMail = call("wait_for_inbox", { sessionId: sessionB, limit: 1, timeoutMs: 5000 })
+    const other = await call("send_message", {
+      sessionId: sessionB, to: "mcp-a", type: "message", payload: "unrelated mail"
+    })
     const sent = await call("send_message", {
       sessionId: sessionA, to: "mcp-b", type: "request", payload: { question: "ready?" }
     })
     expect(sent.isError).toBe(false)
     const messageId = sent.structuredContent!.id as string
     const mail = await call("get_inbox", { sessionId: sessionB })
+    expect((await waitingForMail).structuredContent).toEqual(mail.structuredContent)
+    expect((await call("wait_for_inbox", { sessionId: sessionB })).structuredContent).toEqual(mail.structuredContent)
+    expect((await call("wait_for_inbox", { sessionId: sessionB, afterId: messageId, timeoutMs: 20 })).structuredContent)
+      .toEqual({ messages: [] })
     expect((mail.structuredContent!.messages as Array<{ message: { id: string } }>)[0]!.message.id).toBe(messageId)
     expect((await call("acknowledge_message", { sessionId: sessionB, messageId })).structuredContent!.acknowledged).toBe(true)
+    const inboxWaitCalls = async () => {
+      const metrics = await call("get_metrics")
+      const rows = metrics.structuredContent!.byTool as Array<{ tool: string; calls: number }>
+      return rows.find(row => row.tool === "wait_for_inbox")?.calls
+    }
+    const completedWaits = await inboxWaitCalls()
+    const cancelled = new AbortController()
+    const cancelledWait = client.callTool({
+      name: "wait_for_inbox", arguments: { sessionId: sessionB, timeoutMs: 500 }
+    }, undefined, { signal: cancelled.signal })
+    await call("discover_agents")
+    cancelled.abort(new Error("cancel inbox wait"))
+    await expect(cancelledWait).rejects.toThrow("cancel inbox wait")
+    await Bun.sleep(550)
+    expect(await inboxWaitCalls()).toBe(completedWaits)
+    const waitingForReply = call("wait_for_inbox", {
+      sessionId: sessionA, afterId: other.structuredContent!.id, timeoutMs: 5000
+    })
     const answered = await call("reply_message", {
       sessionId: sessionB, replyTo: messageId, payload: { answer: "yes" }
     })
     expect(answered.structuredContent!.correlationId).toBe(messageId)
-    expect((await call("get_inbox", { sessionId: sessionA })).structuredContent!.messages).toHaveLength(1)
+    expect((await waitingForReply).structuredContent).toEqual({
+      messages: [{ message: answered.structuredContent, acknowledgedAt: null }]
+    })
+    expect((await call("get_inbox", { sessionId: sessionA })).structuredContent!.messages).toHaveLength(2)
     expect((await call("trace_messages", { traceId: messageId })).structuredContent!.events).toHaveLength(4)
     const registered = await call("register_repository", {
       name: "mcp-integration", paths: ["/tmp/mcp-integration"]

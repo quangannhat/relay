@@ -1,3 +1,4 @@
+import { InboxWaitTimeout } from "relay-core/communication"
 import { McpServer, Tool, Toolkit } from "@effect/ai"
 import { Effect, Layer, Schema } from "effect"
 import { RelayRpcClient, RelayRpcClientLive } from "relay-daemon/client"
@@ -115,9 +116,19 @@ const ReplyMessage = Tool.make("reply_message", {
   ...Results, description: "Reply to a request addressed to your agent; correlation and trace are derived automatically.",
   parameters: { sessionId: Schema.String, replyTo: Schema.String, payload: Schema.Unknown }
 })
+const InboxParameters = {
+  sessionId: Schema.String,
+  afterId: Schema.optional(Schema.String),
+  limit: Schema.optional(Schema.Number)
+}
+
 const GetInbox = Tool.make("get_inbox", {
   ...Results, description: "Retrieve up to 100 unacknowledged messages; afterId is an optional mailbox cursor. Reading does not acknowledge.",
-  parameters: { sessionId: Schema.String, afterId: Schema.optional(Schema.String), limit: Schema.optional(Schema.Number) }
+  parameters: InboxParameters
+}).annotate(Tool.Readonly, true)
+const WaitForInbox = Tool.make("wait_for_inbox", {
+  ...Results, description: "Wait for unacknowledged mail. Returns an empty messages array on timeout (default 30 seconds).",
+  parameters: { ...InboxParameters, timeoutMs: Schema.optional(InboxWaitTimeout) }
 }).annotate(Tool.Readonly, true)
 const AcknowledgeMessage = Tool.make("acknowledge_message", {
   ...Results, description: "Mark one received message acknowledged; returns false when already acknowledged.",
@@ -139,7 +150,7 @@ const InspectMessage = Tool.make("inspect_message", {
 export const RelayToolkit = Toolkit.make(
   RegisterRepository, ListRepositories, ListTasks, GetTask, CreateTask, ClaimTask, UpdateTask,
   ReportProgress, PublishArtifact, CompleteTask, GetEvents, WaitForEvent, GetMetrics,
-  RegisterAgent, DiscoverAgents, SendMessage, ReplyMessage, GetInbox, AcknowledgeMessage,
+  RegisterAgent, DiscoverAgents, SendMessage, ReplyMessage, GetInbox, WaitForInbox, AcknowledgeMessage,
   CommunicationHistory, TraceMessages, InspectMessage
 )
 
@@ -175,6 +186,9 @@ const handlers = RelayToolkit.toLayer(Effect.gen(function* () {
     safely("reply_message", input, relay.ReplyMessage(input)),
   get_inbox: (input: Tool.Parameters<typeof GetInbox>) =>
     safely("get_inbox", input, relay.GetInbox(input).pipe(Effect.map(messages => ({ messages })))),
+  wait_for_inbox: (input: Tool.Parameters<typeof WaitForInbox>) =>
+    safely("wait_for_inbox", input, relay.WaitForInbox({ ...input, timeoutMs: input.timeoutMs ?? 30_000 })
+      .pipe(Effect.map(messages => ({ messages })))),
   acknowledge_message: (input: Tool.Parameters<typeof AcknowledgeMessage>) =>
     safely("acknowledge_message", input, relay.AcknowledgeMessage(input).pipe(Effect.map(acknowledged => ({ acknowledged })))),
   communication_history: (input: Tool.Parameters<typeof CommunicationHistory>) =>

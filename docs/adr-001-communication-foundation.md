@@ -43,19 +43,18 @@ make a task, repository, model, or harness mandatory for messaging.
 ## Boundaries and risks
 
 The store is the source of truth; live notification is an optimization, never
-the recovery channel. Later live waits must subscribe before reading history
-and deduplicate by durable cursor. Bounded queues or explicit backpressure
-will be required before adding broadcast delivery. `get_events` and task
+the recovery channel. The inbox wait subscribes before its initial durable read.
+It coalesces post-commit wake-up signals in a one-slot sliding buffer and
+queries SQLite again on each wake-up using the original mailbox cursor. `get_events` and task
 subscriptions are currently unbounded; task completion through `updateTask`
 can bypass dependent unblocking; tasks created with completed dependencies
 can remain blocked; task ownership is not reclaimed. These are existing task
 risks, not prerequisites for the communication slice.
 
 The installed Effect MCP integration does not implement resource
-subscribe/unsubscribe. MCP inbox retrieval is level 1 only; it neither wakes
-an agent nor injects content into its context. A later cancellable wait can
-provide level 2, and harness adapters must own any level 3 execution-boundary
-delivery. The core must not interpret messages as instructions or invoke
+subscribe/unsubscribe. MCP offers explicit inbox reads (level 1) and a bounded,
+cancellable inbox wait (level 2). Harness adapters must own any level 3
+execution-boundary delivery. The core must not interpret messages as instructions or invoke
 shell commands. No external telemetry service is required.
 
 ## Incremental plan
@@ -64,7 +63,8 @@ shell commands. No external telemetry service is required.
    implement register, discover, send, inbox, acknowledge, reply and trace.
 2. Add typed daemon RPC and MCP explicit tools; test two clients, recovery,
    correlation and task regression.
-3. Validate real independent harness sessions, then add cancellable inbox
-   waits with subscribe-before-read and bounded queues where supported.
+3. Add cancellable inbox waits with subscribe-before-read and a bounded
+   notification buffer. Validate a message exchange between real independent
+   harness sessions.
 4. Add timeline/pending-request TUI views, measurements, selective delivery
    and debugger controls only after actual communication usage validates them.

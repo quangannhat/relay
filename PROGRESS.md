@@ -25,9 +25,14 @@ this note records the current repository state and the next bounded work.
   real agent harnesses or asynchronous push.
 - Verification: `bun run build` and `bun test` (25 passing) after the initial
   slice; rerun after further edits. Existing task tests continue to pass.
-- Next: real cross-harness validation; explicit cancellable mailbox wait
-  (subscribe before durable read, bounded queue); then TUI timeline and
-  presence/expiry/delivery policies only when semantics are validated.
+- `wait_for_inbox` returns pending mail immediately or waits for new mail
+  until the deadline or cancellation. It subscribes before reading SQLite
+  and coalesces notifications in a one-slot buffer. The stdio integration
+  test covers timeout, cursor filtering, message and reply wake-up, and
+  cancellation.
+- OpenCode connected to the updated MCP server. A message exchange between
+  distinct agent harnesses still needs validation before timeline and
+  presence/expiry/delivery work.
 
 - Bun/TypeScript monorepo with `relay-core`, `relay-daemon`, `relay-mcp`, and
   `relay-tui`.

@@ -4,13 +4,19 @@ import {
   EventType, McpMetrics, RelayEvent, Repository, Task, TaskId, TaskPriority, TaskStatus
 } from "relay-core/domain"
 
-import { Agent, AgentSession, CommunicationEvent, Mail, Message } from "relay-core/communication"
+import { Agent, AgentSession, CommunicationEvent, InboxWaitTimeout, Mail, Message } from "relay-core/communication"
 
 export const RelayRpcError = Schema.Union(
   Schema.TaggedStruct("NotFound", { entity: Schema.String, id: Schema.String }),
   Schema.TaggedStruct("Conflict", { message: Schema.String }),
   Schema.TaggedStruct("InvalidTransition", { from: Schema.String, to: Schema.String })
 )
+
+const InboxParameters = {
+  sessionId: Schema.String,
+  afterId: Schema.optional(Schema.String),
+  limit: Schema.optional(Schema.Number)
+}
 
 export const RelayRpc = RpcGroup.make(
   Rpc.make("RegisterAgent", {
@@ -26,7 +32,11 @@ export const RelayRpc = RpcGroup.make(
     success: Message, error: RelayRpcError
   }),
   Rpc.make("GetInbox", {
-    payload: { sessionId: Schema.String, afterId: Schema.optional(Schema.String), limit: Schema.optional(Schema.Number) },
+    payload: InboxParameters,
+    success: Schema.Array(Mail), error: RelayRpcError
+  }),
+  Rpc.make("WaitForInbox", {
+    payload: { ...InboxParameters, timeoutMs: InboxWaitTimeout },
     success: Schema.Array(Mail), error: RelayRpcError
   }),
   Rpc.make("AcknowledgeMessage", {
