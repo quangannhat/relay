@@ -144,9 +144,11 @@ this note records the current repository state and the next bounded work.
 The daemon integration suite verifies stale socket recovery and that an
 already-open RPC client resumes its task event stream across a daemon restart.
 
-1. Add status/priority filters and repository selection to the TUI.
-2. Consider decisions and extra task operations only when actual workflows
-   require them; the current task model does not have decisions.
+The task board supports combined status, priority, and repository filters.
+New tasks use the selected repository when one is selected.
+
+Consider decisions and extra task operations when actual workflows require
+them.
 
 ## Resume commands
 

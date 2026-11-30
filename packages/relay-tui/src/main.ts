@@ -1,7 +1,7 @@
 import { Effect, Schedule, Stream } from "effect"
 import { RelayRpcClient, RelayRpcClientLive, subscribeTaskEvents } from "relay-daemon/client"
 import { relaySocketPath } from "relay-daemon/socket"
-import { createState, isCommunicationView, maxCommunicationOffset } from "./context/state.js"
+import { changeTaskFilter, createState, isCommunicationView, maxCommunicationOffset, selectedRepository, visibleTasks } from "./context/state.js"
 import { render } from "./component/render.js"
 
 const state = createState()
@@ -38,9 +38,14 @@ const program = Effect.gen(function* () {
           const events = yield* relay.GetEvents({ afterId: eventCursor })
           return { repositories, tasks, events }
         }))
+        const selectedId = visibleTasks(state)[state.selected]?.id
         state.repositories = data.repositories
+        if (!selectedRepository(state)) state.repositoryId = undefined
         state.tasks = data.tasks
-        state.selected = Math.min(state.selected, Math.max(0, state.tasks.length - 1))
+        const tasks = visibleTasks(state)
+        const previousIndex = tasks.findIndex(task => task.id === selectedId)
+        state.selected = previousIndex >= 0 ? previousIndex : Math.min(state.selected, Math.max(0, tasks.length - 1))
+        if (state.view === "details" && previousIndex < 0) state.view = "board"
         for (const event of data.events) {
           if (event.id <= eventCursor) continue
           eventCursor = event.id
@@ -107,8 +112,9 @@ const program = Effect.gen(function* () {
       if (key === "\r" || key === "\n") {
         const title = state.titleInput.trim()
         state.titleInput = null
-        if (title && state.repositories.length) {
-          yield* relay.CreateTask({ repositoryId: state.repositories[0].id, title, actor: "human" })
+        const repository = selectedRepository(state) ?? state.repositories[0]
+        if (title && repository) {
+          yield* relay.CreateTask({ repositoryId: repository.id, title, actor: "human" })
           state.message = "Task created."
           yield* Effect.promise(refresh)
         }
@@ -144,15 +150,17 @@ const program = Effect.gen(function* () {
       render(state)
       return
     }
+    const tasks = visibleTasks(state)
     if (key === "\u001b[A" || key === "k") state.selected = Math.max(0, state.selected - 1)
-    else if (key === "\u001b[B" || key === "j") state.selected = Math.min(state.tasks.length - 1, state.selected + 1)
-    else if (key === "\r" && state.tasks.length) state.view = state.view === "details" ? "board" : "details"
+    else if (key === "\u001b[B" || key === "j") state.selected = Math.min(Math.max(0, tasks.length - 1), state.selected + 1)
+    else if (key === "\r" && tasks.length) state.view = state.view === "details" ? "board" : "details"
     else if (key === "e") state.view = state.view === "events" ? "board" : "events"
     else if (key === "r") yield* Effect.promise(refresh)
     else if (key === "n") {
       if (!state.repositories.length) state.message = "Register a repository before creating tasks."
       else state.titleInput = ""
     } else if (key === "b" || key === "\u001b") state.view = "board"
+    else if (state.view === "board" || state.view === "details") changeTaskFilter(state, key)
     render(state)
   })
   const onKey = (key: string) => {

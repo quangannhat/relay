@@ -12,7 +12,10 @@ Start `bun run daemon` in another terminal, then run `bun run tui`.
 - `c`: show/hide the communication timeline
 - `p`: show/hide requests awaiting a reply
 - `b`: return to the task board
-- `n`: create a task in the first registered repository
+- `[` / `]`: select a repository or show all repositories
+- `s`: cycle task status
+- `f`: cycle task priority
+- `n`: create a task in the selected repository, or the first registered repository from the all-repositories view
 - `r`: refresh
 - `q` or `Ctrl+C`: quit
 

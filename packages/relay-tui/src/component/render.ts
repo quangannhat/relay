@@ -1,4 +1,4 @@
-import { communicationPageSize, isCommunicationView, maxCommunicationOffset } from "../context/state.js"
+import { communicationPageSize, isCommunicationView, maxCommunicationOffset, selectedRepository, visibleTasks } from "../context/state.js"
 import type { AppState } from "../context/state.js"
 
 const esc = "\u001b["
@@ -39,6 +39,8 @@ const renderCommunication = (state: AppState, width: number) => {
 
 export const render = (state: AppState) => {
   const width = Math.max(50, process.stdout.columns ?? 80)
+  const tasks = visibleTasks(state)
+  const selected = tasks[state.selected]
   const rule = "─".repeat(width)
   process.stdout.write(`${esc}2J${esc}H`)
   console.log(`${bold(" ◈ RELAY")} ${dim("coordination workspace")}`)
@@ -51,8 +53,7 @@ export const render = (state: AppState) => {
     for (const event of state.events.slice(-30).reverse()) {
       console.log(`  #${String(event.id).padEnd(4)} ${event.type.padEnd(18)} ${event.taskId}  ${dim(`@${event.actor}`)}`)
     }
-  } else if (state.view === "details" && state.tasks[state.selected]) {
-    const selected = state.tasks[state.selected]
+  } else if (state.view === "details" && selected) {
     console.log(`\n  ${bold(selected.title)}\n`)
     console.log(`  ${dim("ID")}           ${selected.id}`)
     console.log(`  ${dim("STATUS")}       ${selected.status}`)
@@ -68,9 +69,12 @@ export const render = (state: AppState) => {
     for (const artifact of selected.artifacts) console.log(`  · ${artifact}`)
     if (!selected.artifacts.length) console.log(`  ${dim("No artifacts published.")}`)
   } else {
-    console.log(`\n  ${bold("TASK BOARD")}  ${dim(`${state.tasks.length} tasks · ${state.repositories.length} repositories`)}\n`)
-    if (!state.tasks.length) console.log(`  ${dim("No tasks yet. Press n to create one.")}`)
-    for (const [index, task] of state.tasks.entries()) {
+    console.log(`\n  ${bold("TASK BOARD")}  ${dim(`${tasks.length} of ${state.tasks.length} tasks`)}`)
+    const repository = selectedRepository(state)?.name ?? "all"
+    console.log(`  ${terminalLine(`[ ] Repository ${repository}`, width - 2)}`)
+    console.log(`  s Status ${state.status ?? "all"} · f Priority ${state.priority ?? "all"}\n`)
+    if (!tasks.length) console.log(`  ${dim(state.tasks.length ? "No tasks match these filters." : "No tasks yet. Press n to create one.")}`)
+    for (const [index, task] of tasks.entries()) {
       const marker = index === state.selected ? "›" : " "
       const status = task.status.toUpperCase().padEnd(11)
       const owner = task.assignee ? ` @${task.assignee}` : ""
@@ -80,7 +84,8 @@ export const render = (state: AppState) => {
   }
   console.log(`\n${dim(rule)}`)
   if (state.titleInput !== null) {
-    console.log(`  New task title: ${state.titleInput}█`)
+    const repository = selectedRepository(state) ?? state.repositories[0]
+    console.log(`  ${terminalLine(`New task in ${repository?.name ?? "repository"}: ${state.titleInput}█`, width - 2)}`)
     console.log(dim("  Enter create   Esc cancel"))
   } else if (isCommunicationView(state.view)) {
     console.log(`  ${state.running ? state.communicationError : state.message}`)
