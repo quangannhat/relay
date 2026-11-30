@@ -28,6 +28,19 @@ cannot both claim a pending task. Event IDs are SQLite autoincrement values
 and can be replayed with `getEvents(afterId)`. Live subscriptions are
 best-effort low-latency delivery; persisted events are the reconnect path.
 
+## Communication foundation
+
+See [ADR 001](./docs/adr-001-communication-foundation.md) for the new
+communication-first direction and incremental plan. Agents are durable logical
+identities; registering an agent returns an execution `sessionId`. MCP exposes
+`register_agent`, `discover_agents`, `send_message`, `get_inbox`,
+`acknowledge_message`, `reply_message`, `communication_history`,
+`trace_messages`, and `inspect_message`. Messages require no task or repository.
+Inbox reads are bounded and repeat unacknowledged messages across daemon
+restarts; use stable IDs for idempotent processing. Explicit retrieval does not
+wake an agent, inject context, or prove that a delivered message was processed.
+Session IDs are local bearer capabilities, not secure multi-user credentials.
+
 The daemon owns SQLite and the application services. MCP and TUI connect to
 its local Unix socket; closing either client does not stop the daemon. Durable
 event retrieval uses `get_events(afterId)`. `wait_for_event` is a bounded,

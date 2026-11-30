@@ -101,9 +101,51 @@ const GetMetrics = Tool.make("get_metrics", {
   description: "Show persisted MCP call counts and estimated tokens saved versus sending the full Relay workspace snapshot. Estimates use 4 characters per token."
 }).annotate(Tool.Readonly, true).annotate(Tool.Destructive, false).annotate(Tool.Idempotent, true).annotate(Tool.OpenWorld, false)
 
+const RegisterAgent = Tool.make("register_agent", {
+  ...Results,
+  description: "Register or reconnect a durable logical agent. Save the returned sessionId for sending and reading mail.",
+  parameters: { agentId: Schema.String, name: Schema.String }
+})
+const DiscoverAgents = Tool.make("discover_agents", {
+  ...Results, description: "List registered logical agents; registration does not imply live presence."
+}).annotate(Tool.Readonly, true)
+const SendMessage = Tool.make("send_message", {
+  ...Results, description: "Persist a direct message or request without a task. Does not wake the recipient.",
+  parameters: {
+    sessionId: Schema.String, to: Schema.String,
+    type: Schema.Literal("message", "request"), payload: Schema.Unknown
+  }
+})
+const ReplyMessage = Tool.make("reply_message", {
+  ...Results, description: "Reply to a request addressed to your agent; correlation and trace are derived automatically.",
+  parameters: { sessionId: Schema.String, replyTo: Schema.String, payload: Schema.Unknown }
+})
+const GetInbox = Tool.make("get_inbox", {
+  ...Results, description: "Retrieve up to 100 unacknowledged messages; afterId is an optional mailbox cursor. Reading does not acknowledge.",
+  parameters: { sessionId: Schema.String, afterId: Schema.optional(Schema.String), limit: Schema.optional(Schema.Number) }
+}).annotate(Tool.Readonly, true)
+const AcknowledgeMessage = Tool.make("acknowledge_message", {
+  ...Results, description: "Mark one received message acknowledged; returns false when already acknowledged.",
+  parameters: { sessionId: Schema.String, messageId: Schema.String }
+})
+const CommunicationHistory = Tool.make("communication_history", {
+  ...Results, description: "Inspect bounded durable communication lifecycle events by cursor.",
+  parameters: { afterId: Schema.optional(Schema.Number), limit: Schema.optional(Schema.Number) }
+}).annotate(Tool.Readonly, true)
+const TraceMessages = Tool.make("trace_messages", {
+  ...Results, description: "Inspect lifecycle events for a trace (up to 100).",
+  parameters: { traceId: Schema.String, limit: Schema.optional(Schema.Number) }
+}).annotate(Tool.Readonly, true)
+const InspectMessage = Tool.make("inspect_message", {
+  ...Results, description: "Inspect the immutable content and metadata for one message ID.",
+  parameters: { messageId: Schema.String }
+}).annotate(Tool.Readonly, true)
+
 export const RelayToolkit = Toolkit.make(
   RegisterRepository, ListRepositories, ListTasks, GetTask, CreateTask, ClaimTask, UpdateTask,
-  ReportProgress, PublishArtifact, CompleteTask, SubmitResult, GetEvents, WaitForEvent, GetMetrics
+  ReportProgress, PublishArtifact, CompleteTask, SubmitResult, GetEvents, WaitForEvent, GetMetrics,
+  RegisterAgent, DiscoverAgents, SendMessage, ReplyMessage, GetInbox, AcknowledgeMessage,
+  CommunicationHistory, TraceMessages, InspectMessage
 )
 
 const handlers = RelayToolkit.toLayer(Effect.gen(function* () {
@@ -128,6 +170,24 @@ const handlers = RelayToolkit.toLayer(Effect.gen(function* () {
       }))
     )
   return {
+  register_agent: (input: Tool.Parameters<typeof RegisterAgent>) =>
+    safely("register_agent", input, relay.RegisterAgent(input)),
+  discover_agents: () =>
+    safely("discover_agents", {}, relay.DiscoverAgents(undefined).pipe(Effect.map(agents => ({ agents })))),
+  send_message: (input: Tool.Parameters<typeof SendMessage>) =>
+    safely("send_message", input, relay.SendMessage(input)),
+  reply_message: (input: Tool.Parameters<typeof ReplyMessage>) =>
+    safely("reply_message", input, relay.ReplyMessage(input)),
+  get_inbox: (input: Tool.Parameters<typeof GetInbox>) =>
+    safely("get_inbox", input, relay.GetInbox(input).pipe(Effect.map(messages => ({ messages })))),
+  acknowledge_message: (input: Tool.Parameters<typeof AcknowledgeMessage>) =>
+    safely("acknowledge_message", input, relay.AcknowledgeMessage(input).pipe(Effect.map(acknowledged => ({ acknowledged })))),
+  communication_history: (input: Tool.Parameters<typeof CommunicationHistory>) =>
+    safely("communication_history", input, relay.CommunicationHistory(input).pipe(Effect.map(events => ({ events })))),
+  trace_messages: (input: Tool.Parameters<typeof TraceMessages>) =>
+    safely("trace_messages", input, relay.TraceMessages(input).pipe(Effect.map(events => ({ events })))),
+  inspect_message: (input: Tool.Parameters<typeof InspectMessage>) =>
+    safely("inspect_message", input, relay.InspectMessage(input)),
   register_repository: input => safely("register_repository", input, relay.RegisterRepository(input)),
   list_repositories: () => safely("list_repositories", {}, relay.ListRepositories(undefined).pipe(Effect.map(repositories => ({ repositories })))),
   list_tasks: input => safely("list_tasks", input,

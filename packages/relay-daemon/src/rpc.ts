@@ -4,6 +4,8 @@ import {
   EventType, McpMetrics, RelayEvent, Repository, Task, TaskId, TaskPriority, TaskStatus
 } from "relay-core/domain"
 
+import { Agent, AgentSession, CommunicationEvent, Mail, Message } from "relay-core/communication"
+
 export const RelayRpcError = Schema.Union(
   Schema.TaggedStruct("NotFound", { entity: Schema.String, id: Schema.String }),
   Schema.TaggedStruct("Conflict", { message: Schema.String }),
@@ -11,6 +13,37 @@ export const RelayRpcError = Schema.Union(
 )
 
 export const RelayRpc = RpcGroup.make(
+  Rpc.make("RegisterAgent", {
+    payload: { agentId: Schema.String, name: Schema.String }, success: AgentSession, error: RelayRpcError
+  }),
+  Rpc.make("DiscoverAgents", { success: Schema.Array(Agent) }),
+  Rpc.make("SendMessage", {
+    payload: { sessionId: Schema.String, to: Schema.String, type: Schema.Literal("message", "request"), payload: Schema.Unknown },
+    success: Message, error: RelayRpcError
+  }),
+  Rpc.make("ReplyMessage", {
+    payload: { sessionId: Schema.String, replyTo: Schema.String, payload: Schema.Unknown },
+    success: Message, error: RelayRpcError
+  }),
+  Rpc.make("GetInbox", {
+    payload: { sessionId: Schema.String, afterId: Schema.optional(Schema.String), limit: Schema.optional(Schema.Number) },
+    success: Schema.Array(Mail), error: RelayRpcError
+  }),
+  Rpc.make("AcknowledgeMessage", {
+    payload: { sessionId: Schema.String, messageId: Schema.String },
+    success: Schema.Boolean, error: RelayRpcError
+  }),
+  Rpc.make("CommunicationHistory", {
+    payload: { afterId: Schema.optional(Schema.Number), limit: Schema.optional(Schema.Number) },
+    success: Schema.Array(CommunicationEvent), error: RelayRpcError
+  }),
+  Rpc.make("TraceMessages", {
+    payload: { traceId: Schema.String, limit: Schema.optional(Schema.Number) },
+    success: Schema.Array(CommunicationEvent), error: RelayRpcError
+  }),
+  Rpc.make("InspectMessage", {
+    payload: { messageId: Schema.String }, success: Message, error: RelayRpcError
+  }),
   Rpc.make("RegisterRepository", {
     payload: { name: Schema.String, paths: Schema.Array(Schema.String) },
     success: Repository
