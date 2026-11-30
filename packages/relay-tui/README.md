@@ -6,9 +6,12 @@ Start `bun run daemon` in another terminal, then run `bun run tui`.
 
 ## Keys
 
-- `↑` / `↓` or `j` / `k`: move through tasks
+- `↑` / `↓` or `j` / `k`: move through tasks or scroll the communication views
 - `Enter`: open/close task details
-- `e`: show/hide the durable event stream
+- `e`: show/hide the durable task event stream
+- `c`: show/hide the communication timeline
+- `p`: show/hide requests awaiting a reply
+- `b`: return to the task board
 - `n`: create a task in the first registered repository
 - `r`: refresh
 - `q` or `Ctrl+C`: quit
@@ -18,6 +21,12 @@ stream. It refreshes repository/task views when events arrive; `r` requests a
 manual refresh. The event cursor is replayed on reconnect so events are not
 lost across short disconnects. Set `RELAY_DB` and `RELAY_SOCKET` consistently
 for both daemon and TUI when using non-default locations.
+
+The communication views refresh every two seconds while open. The timeline
+shows the newest lifecycle events first. The pending view shows the oldest
+requests that have yet to receive a reply, including acknowledged requests.
+Each snapshot contains up to 30 rows per view, with the visible rows limited by
+terminal height. Timestamps are in UTC.
 
 Keyboard input uses Bun's `process.stdin` terminal events in raw mode, so
 single-key navigation works without Enter. No Node modules or readline layer

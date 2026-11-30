@@ -1,7 +1,7 @@
 import { Effect, Schedule, Stream } from "effect"
 import { RelayRpcClient, RelayRpcClientLive } from "relay-daemon/client"
 import { relaySocketPath } from "relay-daemon/socket"
-import { createState } from "./context/state.js"
+import { createState, isCommunicationView, maxCommunicationOffset } from "./context/state.js"
 import { render } from "./component/render.js"
 
 const state = createState()
@@ -56,6 +56,32 @@ const program = Effect.gen(function* () {
       if (state.running) render(state)
     }
   }
+  let communicationRefreshing = false
+  const refreshCommunication = Effect.suspend(() => {
+    if (communicationRefreshing) return Effect.void
+    communicationRefreshing = true
+    return relay.CommunicationSnapshot(undefined).pipe(
+      Effect.timeout("5 seconds"),
+      Effect.match({
+        onSuccess: snapshot => {
+          state.communication = snapshot
+          state.communicationOffset = Math.min(state.communicationOffset, maxCommunicationOffset(state))
+          state.communicationError = ""
+        },
+        onFailure: () => {
+          state.communicationError = "Communication refresh failed. Retrying…"
+        }
+      }),
+      Effect.ensuring(Effect.sync(() => {
+        communicationRefreshing = false
+        if (state.running && isCommunicationView(state.view)) render(state)
+      }))
+    )
+  })
+  yield* Effect.forkScoped(
+    Effect.suspend(() => isCommunicationView(state.view) ? refreshCommunication : Effect.void)
+      .pipe(Effect.repeat(Schedule.spaced("2 seconds")))
+  )
   render(state)
   void refresh()
   const watchEvents = Effect.suspend(() => Stream.runForEach(
@@ -96,6 +122,26 @@ const program = Effect.gen(function* () {
     if (key === "q" || key === "\u0003") {
       state.running = false
       state.message = "Shutting down…"
+      render(state)
+      return
+    }
+    if (key === "c" || key === "p") {
+      const view = key === "c" ? "communication" : "pending"
+      state.view = state.view === view ? "board" : view
+      state.communicationOffset = 0
+      render(state)
+      if (isCommunicationView(state.view)) yield* refreshCommunication
+      return
+    }
+    if (isCommunicationView(state.view)) {
+      if (key === "r") yield* refreshCommunication
+      else if (key === "b" || key === "\u001b") state.view = "board"
+      else if (key === "e") state.view = "events"
+      else if (key === "\u001b[A" || key === "k") {
+        state.communicationOffset = Math.max(0, state.communicationOffset - 1)
+      } else if (key === "\u001b[B" || key === "j") {
+        state.communicationOffset = Math.min(maxCommunicationOffset(state), state.communicationOffset + 1)
+      }
       render(state)
       return
     }

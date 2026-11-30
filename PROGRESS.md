@@ -37,8 +37,9 @@ this note records the current repository state and the next bounded work.
   correlation IDs. A local fixture supplied scripted model responses, so
   the check covered harness tool execution and Relay delivery. Model tool
   selection and unsolicited wake-up remain unverified.
-- Next: use the verified request/reply flow to guide a TUI timeline and
-  pending-request view.
+- The TUI shows a bounded communication timeline (`c`) and the oldest
+  requests awaiting a reply (`p`). Both views refresh from the daemon while
+  open. Acknowledging a request leaves it pending until the first reply.
 
 - Bun/TypeScript monorepo with `relay-core`, `relay-daemon`, `relay-mcp`, and
   `relay-tui`.

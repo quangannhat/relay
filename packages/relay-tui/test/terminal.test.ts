@@ -1,6 +1,8 @@
 import { expect, it } from "bun:test"
+import { Effect } from "effect"
+import { RelayRpcClient, RelayRpcClientLive } from "relay-daemon/client"
 
-it("accepts a quit key in an interactive Bun pseudo-terminal", async () => {
+it("switches communication views and quits in an interactive Bun pseudo-terminal", async () => {
   const cwd = process.cwd()
   const directory = `/tmp/relay-tui-${crypto.randomUUID()}`
   const socketPath = `${directory}/relay.sock`
@@ -16,7 +18,24 @@ it("accepts a quit key in an interactive Bun pseudo-terminal", async () => {
 
   let output = ""
   let terminal: Bun.Terminal | undefined
-  let sentKey = false
+  let step = 0
+  let update: Promise<void> | undefined
+  const exchange = Effect.scoped(Effect.gen(function* () {
+    const relay = yield* RelayRpcClient
+    const sender = yield* relay.RegisterAgent({ agentId: "sender", name: "Sender" })
+    const recipient = yield* relay.RegisterAgent({ agentId: "recipient", name: "Recipient" })
+    const request = yield* relay.SendMessage({
+      sessionId: sender.id, to: recipient.agentId, type: "request", payload: "ping"
+    })
+    yield* Effect.tryPromise(async () => {
+      for (let attempt = 0; attempt < 60; attempt++) {
+        if (output.includes("sender → recipient")) return
+        await Bun.sleep(50)
+      }
+      throw new Error("Pending request did not appear after sending")
+    })
+    yield* relay.ReplyMessage({ sessionId: recipient.id, replyTo: request.id, payload: "pong" })
+  }).pipe(Effect.provide(RelayRpcClientLive(socketPath))))
   const tui = Bun.spawn(["bun", "run", "packages/relay-tui/src/main.ts"], {
     cwd,
     env: { ...Bun.env, RELAY_SOCKET: socketPath, RELAY_DB: databasePath },
@@ -26,9 +45,20 @@ it("accepts a quit key in an interactive Bun pseudo-terminal", async () => {
       data: (pty, data) => {
         output += new TextDecoder().decode(data)
         terminal = pty
-        if (!sentKey && output.includes("\u001b[?25l")) {
-          sentKey = true
-          pty.write("q")
+        if (step === 0 && output.includes("\u001b[?25l")) {
+          step++
+          pty.write("c")
+        } else if (step === 1 && output.includes("No communication events yet.")) {
+          step++
+          pty.write("p")
+        } else if (step === 2 && output.includes("No requests awaiting a reply.")) {
+          step++
+          update = Effect.runPromise(exchange)
+          void update.catch(() => pty.write("q"))
+        } else if (step === 3 && output.includes("sender → recipient") &&
+          output.lastIndexOf("No requests awaiting a reply.") > output.lastIndexOf("sender → recipient")) {
+          step++
+          pty.write("bq")
         }
       }
     }
@@ -40,11 +70,15 @@ it("accepts a quit key in an interactive Bun pseudo-terminal", async () => {
       tui.exited,
       new Promise<never>((_, reject) => setTimeout(
         () => reject(new Error(`TUI did not exit after q; output: ${JSON.stringify(output)}`)),
-        5000
+        8000
       ))
     ])
+    await update
+    expect(step).toBe(4)
     expect(tui.exitCode).toBe(0)
     expect(output).toContain("TASK BOARD")
+    expect(output).toContain("COMMUNICATION TIMELINE")
+    expect(output).toContain("PENDING REQUESTS")
     expect(output).toContain("Shutting down")
     const interactiveOutput = output.slice(output.indexOf("\u001b[?25l"))
     expect(interactiveOutput).toContain("\r\n")
@@ -57,4 +91,4 @@ it("accepts a quit key in an interactive Bun pseudo-terminal", async () => {
     terminal?.close()
     await Bun.$`rm -rf ${directory}`.quiet()
   }
-}, 10_000)
+}, 12_000)

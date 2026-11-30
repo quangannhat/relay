@@ -50,6 +50,11 @@ it("exchanges correlated messages between independent clients and recovers unrea
       expect(denied._tag).toBe("Left")
       expect(yield* relay.AcknowledgeMessage({ sessionId: bob.id, messageId: request.id })).toBe(true)
       expect(yield* relay.AcknowledgeMessage({ sessionId: bob.id, messageId: request.id })).toBe(false)
+      const pending = yield* relay.CommunicationSnapshot(undefined)
+      expect(pending.pendingRequests).toEqual([{
+        id: request.id, from: "alice", to: "bob", createdAt: request.createdAt
+      }])
+      expect(pending.events.map(event => event.type)).toEqual(["MessageAcknowledged", "MessagePersisted"])
       return yield* relay.ReplyMessage({ sessionId: bob.id, replyTo: request.id, payload: { answer: "ready" } })
     }))
     expect(reply.traceId).toBe(request.traceId)
@@ -61,6 +66,11 @@ it("exchanges correlated messages between independent clients and recovers unrea
       const reconnected = yield* ready(relay.RegisterAgent({ agentId: "alice", name: "Alice" }))
       const inbox = yield* relay.GetInbox({ sessionId: reconnected.id })
       expect(inbox.map(mail => mail.message.id)).toEqual([reply.id])
+      const snapshot = yield* relay.CommunicationSnapshot(undefined)
+      expect(snapshot.pendingRequests).toEqual([])
+      expect(snapshot.events.map(event => event.type)).toEqual([
+        "RequestResolved", "MessagePersisted", "MessageAcknowledged", "MessagePersisted"
+      ])
       const trace = yield* relay.TraceMessages({ traceId: request.traceId })
       expect((yield* relay.InspectMessage({ messageId: reply.id })).payload).toEqual({ answer: "ready" })
       expect((yield* relay.GetInbox({ sessionId: reconnected.id, afterId: reply.id }))).toEqual([])

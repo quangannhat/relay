@@ -4,7 +4,7 @@ import {
   EventType, McpMetrics, RelayEvent, Repository, Task, TaskId, TaskPriority, TaskStatus
 } from "relay-core/domain"
 
-import { Agent, AgentSession, CommunicationEvent, InboxWaitTimeout, Mail, Message } from "relay-core/communication"
+import { Agent, AgentSession, CommunicationEvent, CommunicationSnapshot, InboxWaitTimeout, Mail, Message } from "relay-core/communication"
 
 export const RelayRpcError = Schema.Union(
   Schema.TaggedStruct("NotFound", { entity: Schema.String, id: Schema.String }),
@@ -47,6 +47,7 @@ export const RelayRpc = RpcGroup.make(
     payload: { afterId: Schema.optional(Schema.Number), limit: Schema.optional(Schema.Number) },
     success: Schema.Array(CommunicationEvent), error: RelayRpcError
   }),
+  Rpc.make("CommunicationSnapshot", { success: CommunicationSnapshot }),
   Rpc.make("TraceMessages", {
     payload: { traceId: Schema.String, limit: Schema.optional(Schema.Number) },
     success: Schema.Array(CommunicationEvent), error: RelayRpcError

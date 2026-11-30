@@ -42,6 +42,13 @@ export const CommunicationEvent = Schema.Struct({
 })
 export type CommunicationEvent = Schema.Schema.Type<typeof CommunicationEvent>
 
+const PendingRequest = Message.pick("id", "from", "to", "createdAt")
+export const CommunicationSnapshot = Schema.Struct({
+  events: Schema.Array(CommunicationEvent),
+  pendingRequests: Schema.Array(PendingRequest)
+})
+export type CommunicationSnapshot = Schema.Schema.Type<typeof CommunicationSnapshot>
+
 export const InboxWaitTimeout = Schema.Int.pipe(Schema.between(1, 300_000))
 
 export class Communication extends Context.Tag("relay/Communication")<Communication, {
@@ -58,6 +65,7 @@ export class Communication extends Context.Tag("relay/Communication")<Communicat
   readonly acknowledge: (sessionId: string, messageId: string) =>
     Effect.Effect<boolean, NotFound | Conflict>
   readonly history: (afterId?: number, limit?: number) => Effect.Effect<ReadonlyArray<CommunicationEvent>, Conflict>
+  readonly snapshot: () => Effect.Effect<CommunicationSnapshot>
   readonly trace: (traceId: string, limit?: number) => Effect.Effect<ReadonlyArray<CommunicationEvent>, Conflict>
   readonly inspect: (id: string) => Effect.Effect<Message, NotFound>
 }>() {}
@@ -147,6 +155,7 @@ export const CommunicationLive = Layer.effect(Communication, Effect.gen(function
       return yield* store.acknowledge(agentId, messageId, Date.now())
     }),
     history: (afterId, limit) => Effect.flatMap(bounded(limit), n => store.communicationEvents(afterId, n)),
+    snapshot: () => store.communicationSnapshot(),
     trace: (traceId, limit) => Effect.flatMap(bounded(limit), n => store.traceEvents(traceId, n)),
     inspect: id => Effect.flatMap(store.getMessage(id), message =>
       message ? Effect.succeed(message) : Effect.fail(new NotFound({ entity: "message", id })))

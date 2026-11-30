@@ -1,8 +1,41 @@
+import { communicationPageSize, isCommunicationView, maxCommunicationOffset } from "../context/state.js"
 import type { AppState } from "../context/state.js"
 
 const esc = "\u001b["
 const bold = (text: string) => `\u001b[1m${text}\u001b[0m`
 const dim = (text: string) => `\u001b[2m${text}\u001b[0m`
+
+const terminalLine = (text: string, width: number) => {
+  const clean = text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ")
+  if (Bun.stringWidth(clean) <= width) return clean
+  let result = ""
+  let columns = 0
+  for (const character of clean) {
+    columns += Bun.stringWidth(character)
+    if (columns >= width) break
+    result += character
+  }
+  return `${result}…`
+}
+const time = (timestamp: number) => new Date(timestamp).toISOString().slice(0, 16).replace("T", " ")
+
+const renderCommunication = (state: AppState, width: number) => {
+  const timeline = state.view === "communication"
+  const rows = communicationPageSize()
+  const start = Math.min(state.communicationOffset, maxCommunicationOffset(state))
+  console.log(`\n  ${bold(timeline ? "COMMUNICATION TIMELINE" : "PENDING REQUESTS")}  ${dim(timeline ? "newest first · UTC" : "oldest first · UTC")}\n`)
+  if (!state.communication) {
+    console.log(state.communicationError ? "  Communication data unavailable." : "  Loading communication data…")
+    return
+  }
+  const lines = timeline
+    ? state.communication.events.map(event =>
+      `  ${time(event.createdAt)}  ${event.type}  ${event.messageId}  @${event.agentId}`)
+    : state.communication.pendingRequests.map(request =>
+      `  ${time(request.createdAt)}  ${request.id}  ${request.from} → ${request.to}`)
+  if (!lines.length) console.log(timeline ? "  No communication events yet." : "  No requests awaiting a reply.")
+  for (const line of lines.slice(start, start + rows)) console.log(terminalLine(line, width))
+}
 
 export const render = (state: AppState) => {
   const width = Math.max(50, process.stdout.columns ?? 80)
@@ -10,7 +43,9 @@ export const render = (state: AppState) => {
   process.stdout.write(`${esc}2J${esc}H`)
   console.log(`${bold(" ◈ RELAY")} ${dim("coordination workspace")}`)
   console.log(dim(rule))
-  if (state.view === "events") {
+  if (isCommunicationView(state.view)) {
+    renderCommunication(state, width)
+  } else if (state.view === "events") {
     console.log(`\n  ${bold("EVENT STREAM")}  ${dim("latest 30")}\n`)
     if (state.events.length === 0) console.log("  No events yet.")
     for (const event of state.events.slice(-30).reverse()) {
@@ -47,8 +82,11 @@ export const render = (state: AppState) => {
   if (state.titleInput !== null) {
     console.log(`  New task title: ${state.titleInput}█`)
     console.log(dim("  Enter create   Esc cancel"))
+  } else if (isCommunicationView(state.view)) {
+    console.log(`  ${state.running ? state.communicationError : state.message}`)
+    console.log(dim("  ↑/↓ scroll   c timeline   p pending   b board   r refresh   q quit"))
   } else {
     console.log(`  ${state.message || (state.loading ? "Refreshing…" : "Connected")}`)
-    console.log(dim("  ↑/↓ navigate   enter details   n new task   e events   r refresh   q quit"))
+    console.log(dim("  ↑/↓ navigate   enter details   n new task   e events   c timeline   p pending   r refresh   q quit"))
   }
 }

@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite"
 import { Context, Effect, Layer } from "effect"
 import type { McpMetrics, McpToolMetric, RelayEvent, Repository, Task, TaskId } from "./domain.js"
-import type { Agent, AgentSession, CommunicationEvent, Mail, Message } from "./communication.js"
+import type { Agent, AgentSession, CommunicationEvent, CommunicationSnapshot, Mail, Message } from "./communication.js"
 
 type TaskRow = Omit<Task, "dependencies" | "progress" | "artifacts"> & {
   dependencies: string; progress: string; artifacts: string
@@ -47,6 +47,7 @@ export class Store extends Context.Tag("relay/Store")<Store, {
     readonly inbox: (agentId: string, afterId: string | undefined, limit: number) => Effect.Effect<ReadonlyArray<Mail>>
     readonly acknowledge: (agentId: string, messageId: string, now: number) => Effect.Effect<boolean>
     readonly communicationEvents: (afterId: number | undefined, limit: number) => Effect.Effect<ReadonlyArray<CommunicationEvent>>
+    readonly communicationSnapshot: () => Effect.Effect<CommunicationSnapshot>
     readonly traceEvents: (traceId: string, limit: number) => Effect.Effect<ReadonlyArray<CommunicationEvent>>
 }>() {}
 
@@ -94,6 +95,10 @@ export const StoreLive = (file = "relay.db") => Layer.scoped(
           sender TEXT NOT NULL REFERENCES agents(id), recipient TEXT NOT NULL REFERENCES agents(id),
           type TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL
         );
+        CREATE INDEX IF NOT EXISTS messages_reply_parent
+          ON messages(causation_id) WHERE type = 'reply';
+        CREATE INDEX IF NOT EXISTS messages_request_sequence
+          ON messages(sequence) WHERE type = 'request';
         CREATE TABLE IF NOT EXISTS mailboxes (
           message_id TEXT PRIMARY KEY REFERENCES messages(id), agent_id TEXT NOT NULL REFERENCES agents(id),
           acknowledged_at INTEGER
@@ -312,10 +317,28 @@ export const StoreLive = (file = "relay.db") => Layer.scoped(
       db.query(`SELECT id, type, message_id AS messageId, trace_id AS traceId,
         agent_id AS agentId, created_at AS createdAt FROM communication_events
         WHERE trace_id = ? ORDER BY id LIMIT ?`).all(traceId, limit) as CommunicationEvent[])
+    const communicationSnapshot = () => Effect.sync(() => db.transaction((): CommunicationSnapshot => {
+      const events = db.query<CommunicationEvent, []>(`
+        SELECT id, type, message_id AS messageId, trace_id AS traceId,
+          agent_id AS agentId, created_at AS createdAt
+        FROM communication_events ORDER BY id DESC LIMIT 30
+      `).all()
+      const pendingRequests = db.query<CommunicationSnapshot["pendingRequests"][number], []>(`
+        SELECT request.id, request.sender AS "from", request.recipient AS "to",
+          request.created_at AS createdAt
+        FROM messages AS request
+        WHERE request.type = 'request' AND NOT EXISTS (
+          SELECT 1 FROM messages AS reply
+          WHERE reply.causation_id = request.id AND reply.type = 'reply'
+        )
+        ORDER BY request.sequence LIMIT 30
+      `).all()
+      return { events, pendingRequests }
+    })())
     return Store.of({
       addRepository, listRepositories, saveTaskAndEvent, saveTasksAndEvents, listTasks, getTask, claimTask, listEvents,
       recordMcpToolCall, getMcpMetrics, registerAgent, listAgents, getAgent, agentForSession,
-      saveMessage, getMessage, inbox, acknowledge, communicationEvents, traceEvents
+      saveMessage, getMessage, inbox, acknowledge, communicationEvents, communicationSnapshot, traceEvents
     })
   }))
 )

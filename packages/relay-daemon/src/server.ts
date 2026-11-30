@@ -33,6 +33,7 @@ const handlers = RelayRpc.toLayer(Effect.gen(function* () {
       mapError(communication.waitForInbox(sessionId, timeoutMs, afterId, limit)),
     AcknowledgeMessage: ({ sessionId, messageId }) => mapError(communication.acknowledge(sessionId, messageId)),
     CommunicationHistory: ({ afterId, limit }) => mapError(communication.history(afterId, limit)),
+    CommunicationSnapshot: () => communication.snapshot(),
     TraceMessages: ({ traceId, limit }) => mapError(communication.trace(traceId, limit)),
     InspectMessage: ({ messageId }) => mapError(communication.inspect(messageId)),
     RegisterRepository: ({ name, paths }) => relay.registerRepository(name, paths),
