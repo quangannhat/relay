@@ -21,8 +21,7 @@ this note records the current repository state and the next bounded work.
 - Independent daemon RPC clients are exercised in
   `packages/relay-daemon/test/communication.test.ts`, including daemon restart
   and unread-reply recovery; the official MCP stdio client also exercises the
-  communication tools. These tests are not a demonstration of two different
-  real agent harnesses or asynchronous push.
+  communication tools.
 - Verification: `bun run build` and `bun test` (25 passing) after the initial
   slice; rerun after further edits. Existing task tests continue to pass.
 - `wait_for_inbox` returns pending mail immediately or waits for new mail
@@ -30,9 +29,16 @@ this note records the current repository state and the next bounded work.
   and coalesces notifications in a one-slot buffer. The stdio integration
   test covers timeout, cursor filtering, message and reply wake-up, and
   cancellation.
-- OpenCode connected to the updated MCP server. A message exchange between
-  distinct agent harnesses still needs validation before timeline and
-  presence/expiry/delivery work.
+- Cross-harness smoke check passed with OpenCode 1.19.6 and Claude Code
+  2.1.332. Each launched its own stdio MCP server against the same Relay
+  daemon. OpenCode waited in its inbox, Claude Code sent a task-free request,
+  OpenCode replied, and Claude Code retrieved the reply. SQLite confirmed
+  that the reply referenced the original request and shared its trace and
+  correlation IDs. A local fixture supplied scripted model responses, so
+  the check covered harness tool execution and Relay delivery. Model tool
+  selection and unsolicited wake-up remain unverified.
+- Next: use the verified request/reply flow to guide a TUI timeline and
+  pending-request view.
 
 - Bun/TypeScript monorepo with `relay-core`, `relay-daemon`, `relay-mcp`, and
   `relay-tui`.
