@@ -47,8 +47,18 @@ In a resumed turn that explicitly requested `acknowledge_message`, the
 model called the tool for the correct message and Relay persisted one
 `MessageAcknowledged` event. A subsequent resumed turn reached a local
 model fixture with no new notice for the acknowledged message. The earlier
-notice remained in conversation history. The test verified each step
-from MCP results and SQLite rather than the model's reported status.
+notice remained in conversation history.
+
+A fresh run completed the read and acknowledgement in one turn when the
+initial prompt named `acknowledge_message` and asked the model to report
+success only after the tool succeeded. The model read the payload, invoked
+the acknowledgement tool for that message, and received a successful result.
+SQLite recorded exactly one acknowledgement event and the next resumed turn
+carried no fresh notice. This was one successful run with explicit prompting.
+
+For a similar workflow, ask Claude Code to read the message from the notice
+and then call `acknowledge_message` with the session ID returned by its Relay
+registration. Ask it to confirm acknowledgement from the tool result.
 
 ## Turn-start measurements
 
