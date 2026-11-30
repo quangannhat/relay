@@ -159,8 +159,10 @@ verified that the session ID and payload stayed out of the request. The hook
 leaves acknowledgement to the receiver. A turn-start benchmark measured
 about 400 ms of median overhead for a healthy inbox. Skipping retries in the
 one-shot hook reduced median time to the model request from 2,705 ms to
-694 ms when the socket was missing. Keep task-board additions
-driven by concrete workflow needs.
+694 ms when the socket was missing. Model-driven retrieval worked from the
+notice. Acknowledgement needed an explicit follow-up naming the MCP tool.
+The durable acknowledgement cleared the notice on the next resumed turn.
+See the hook guide for the validation details.
 
 ## Resume commands
 

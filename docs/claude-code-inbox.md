@@ -36,6 +36,20 @@ continue if Relay is unavailable. Fetching a notice leaves the message
 unacknowledged, so it can appear on later turns until the receiver
 acknowledges it. Submitting a user prompt triggers the check.
 
+## Read and acknowledge validation
+
+In Claude Code 2.1.332 with local Qwen3-4B-Instruct-2507, the turn-start
+notice led the model to retrieve the correct message through Relay MCP.
+In two runs, the model claimed acknowledgement without calling the
+acknowledgement tool. An extra hint in the hook did not change that result.
+
+In a resumed turn that explicitly requested `acknowledge_message`, the
+model called the tool for the correct message and Relay persisted one
+`MessageAcknowledged` event. A subsequent resumed turn reached a local
+model fixture with no new notice for the acknowledged message. The earlier
+notice remained in conversation history. The test verified each step
+from MCP results and SQLite rather than the model's reported status.
+
 ## Turn-start measurements
 
 On Linux x86-64 with Claude Code 2.1.332 and Bun 1.4.5, we timed each
