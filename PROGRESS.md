@@ -141,10 +141,11 @@ this note records the current repository state and the next bounded work.
 
 ## Next steps
 
-1. Test reconnect behavior with an already-running RPC client across daemon
-   restart, and handle stale socket files with a safe active-daemon check.
-2. Add status/priority filters and repository selection to the TUI.
-3. Consider decisions and extra task operations only when actual workflows
+The daemon integration suite verifies stale socket recovery and that an
+already-open RPC client resumes its task event stream across a daemon restart.
+
+1. Add status/priority filters and repository selection to the TUI.
+2. Consider decisions and extra task operations only when actual workflows
    require them; the current task model does not have decisions.
 
 ## Resume commands

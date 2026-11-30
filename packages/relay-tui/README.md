@@ -18,8 +18,8 @@ Start `bun run daemon` in another terminal, then run `bun run tui`.
 
 The TUI takes an initial snapshot, then subscribes to the daemon's event
 stream. It refreshes repository/task views when events arrive; `r` requests a
-manual refresh. The event cursor is replayed on reconnect so events are not
-lost across short disconnects. Set `RELAY_DB` and `RELAY_SOCKET` consistently
+manual refresh. After a daemon restart, the same TUI session resubscribes
+from the last event it received and catches up from SQLite. Set `RELAY_DB` and `RELAY_SOCKET` consistently
 for both daemon and TUI when using non-default locations.
 
 The communication views refresh every two seconds while open. The timeline

@@ -1,9 +1,9 @@
 import { expect, it } from "bun:test"
-import { Effect, Schedule, Stream } from "effect"
+import { Deferred, Effect, Fiber, Schedule, Stream } from "effect"
 import { spawn } from "node:child_process"
 import { existsSync, rmSync } from "node:fs"
 import { join } from "node:path"
-import { RelayRpcClient, RelayRpcClientLive } from "../src/client.js"
+import { RelayRpcClient, RelayRpcClientLive, subscribeTaskEvents } from "../src/client.js"
 
 const withClient = <A>(socketPath: string, program: Effect.Effect<A, any, never>) =>
   Effect.runPromise(Effect.scoped(program.pipe(Effect.provide(RelayRpcClientLive(socketPath)))))
@@ -82,18 +82,37 @@ it("serves coordination over a local socket and recovers after daemon restart", 
     expect(duplicateOutput).toContain("Relay daemon is already running")
     expect(duplicateOutput).not.toContain("EADDRINUSE")
 
-    await stopDaemon(daemon)
-    daemon = undefined
-    daemon = startDaemon()
-    const recovered = await withClient(socketPath, Effect.gen(function* () {
+    await withClient(socketPath, Effect.gen(function* () {
       const relay = yield* RelayRpcClient
-      const task = yield* ready(relay.GetTask({ taskId: created.taskId as any }))
-      const events = yield* relay.GetEvents({ afterId: 1 })
-      return { task, events }
-    }))
-    expect(recovered.task.status).toBe("completed")
-    expect(recovered.task.assignee).toBe("agent-a")
-    expect(recovered.events).toHaveLength(3)
+      const watching = yield* Deferred.make<void>()
+      const stream = yield* Effect.forkScoped(
+        subscribeTaskEvents(relay, created.events.at(-2)!.id).pipe(
+          Stream.tap(() => Deferred.succeed(watching, undefined)),
+          Stream.take(2),
+          Stream.runCollect
+        )
+      )
+      yield* Deferred.await(watching)
+
+      yield* Effect.promise(async () => {
+        await stopDaemon(daemon!)
+        daemon = startDaemon()
+      })
+
+      const nextEvent = yield* Effect.promise(() => withClient(socketPath, Effect.gen(function* () {
+        const producer = yield* RelayRpcClient
+        yield* ready(producer.ListTasks(undefined))
+        return yield* producer.ReportProgress({
+          taskId: created.taskId, message: "Daemon restarted", actor: "agent-a"
+        })
+      })))
+
+      const received = yield* Fiber.join(stream)
+      expect(Array.from(received, event => event.id)).toEqual([created.events.at(-1)!.id, nextEvent.id])
+      const task = yield* relay.GetTask({ taskId: created.taskId })
+      expect(task.status).toBe("completed")
+      expect(task.assignee).toBe("agent-a")
+    }).pipe(Effect.timeout("12 seconds")))
   } finally {
     if (daemon) await stopDaemon(daemon)
     rmSync(databasePath, { force: true })

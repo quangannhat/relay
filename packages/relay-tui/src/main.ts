@@ -1,5 +1,5 @@
 import { Effect, Schedule, Stream } from "effect"
-import { RelayRpcClient, RelayRpcClientLive } from "relay-daemon/client"
+import { RelayRpcClient, RelayRpcClientLive, subscribeTaskEvents } from "relay-daemon/client"
 import { relaySocketPath } from "relay-daemon/socket"
 import { createState, isCommunicationView, maxCommunicationOffset } from "./context/state.js"
 import { render } from "./component/render.js"
@@ -85,7 +85,7 @@ const program = Effect.gen(function* () {
   render(state)
   void refresh()
   const watchEvents = Effect.suspend(() => Stream.runForEach(
-    relay.SubscribeEvents({ afterId: eventCursor }),
+    subscribeTaskEvents(relay, eventCursor),
     event => Effect.gen(function* () {
       if (event.id <= eventCursor) return
       eventCursor = event.id
@@ -93,7 +93,6 @@ const program = Effect.gen(function* () {
       yield* Effect.promise(refresh)
     })
   )).pipe(
-    Effect.retry({ schedule: Schedule.spaced("1 second") }),
     Effect.catchAllCause(cause => Effect.sync(() => {
       if (state.running) {
         state.message = `Event subscription failed: ${String(cause)}`
