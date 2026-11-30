@@ -52,7 +52,25 @@ For a custom socket, add another `-e "RELAY_SOCKET=$relay_socket"` before `--`. 
 3. Reuse the same agent ID on later runs to get a fresh session and the same durable inbox. Keep the stable agent ID in the project's local launch setup. Treat session IDs as local credentials. Keep them out of chat summaries, tracked files, and literal command examples. Use a private launcher environment when the user wants to reuse an existing session.
 4. If the user wants Claude Code turn-start notices, follow [the inbox hook guide](../../../docs/claude-code-inbox.md). The hook and MCP server need the same configured session and socket. OpenCode can check mail with `get_inbox` or `wait_for_inbox`.
 
-Report the daemon and MCP status, the agent ID, and whether inbox verification passed. Leave existing messages pending during the setup check.
+## Install the user-facing messaging skill
+
+1. Use the Relay checkout's `.claude/skills/relay-message/SKILL.md` as the
+   source. In the harness project, ensure the same relative path exists
+   and contains the `relay-message` skill. Both Claude Code and OpenCode
+   discover this project skill directory.
+2. If the harness project is the Relay checkout, the skill is already
+   present. Otherwise, copy the `relay-message` directory into the
+   project's `.claude/skills/`. Preserve any existing project-specific
+   version of the skill and check that it supports the register/resume
+   and send/receive flow before reporting setup complete.
+3. Tell the user how to invoke it. In Claude Code, use
+   `/relay-message Check my inbox for replies`. In OpenCode, ask it to
+   load `relay-message` and give it the same instruction. Restart the
+   harness if it has not picked up the new skill.
+
+Report the daemon and MCP status, the agent ID, whether inbox verification
+passed, and where the messaging skill is available. Leave existing messages
+pending during the setup check.
 
 ## Troubleshoot
 

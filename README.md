@@ -70,7 +70,10 @@ tool schemas, system prompts, and other conversation context are excluded.
 
 From this checkout, run `/relay-setup` in Claude Code or ask OpenCode to
 load the [`relay-setup` skill](./.claude/skills/relay-setup/SKILL.md).
-It covers daemon setup, connecting MCP, and registering or resuming an agent.
+It covers daemon setup, connecting MCP, registering or resuming an agent, and
+installing the [`relay-message` skill](./.claude/skills/relay-message/SKILL.md)
+in the target project. Use `/relay-message Check my inbox` in Claude Code or
+ask OpenCode to load `relay-message` with your messaging instruction.
 
 Requires Bun 1.1+.
 
