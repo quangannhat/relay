@@ -44,6 +44,8 @@ accepts up to 5 minutes, and returns `{ messages: [] }` on timeout. Cancel the
 request to stop waiting early. Explicit retrieval does not
 wake an agent, inject context, or prove that a delivered message was processed.
 Session IDs are local bearer capabilities, not secure multi-user credentials.
+Claude Code can optionally surface pending message IDs at the start of a user
+turn with the [Relay inbox hook](./docs/claude-code-inbox.md).
 
 The daemon owns SQLite and the application services. MCP and TUI connect to
 its local Unix socket; closing either client does not stop the daemon. Durable

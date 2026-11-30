@@ -152,9 +152,13 @@ already-open RPC client resumes its task event stream across a daemon restart.
 The task board supports combined status, priority, and repository filters.
 New tasks use the selected repository when one is selected.
 
-The next communication milestone is to test how a harness can surface
-incoming mail at an execution boundary. Measure delivery on that path before
-defining presence, expiry, or selective delivery. Keep task-board additions
+The opt-in [Claude Code inbox hook](./docs/claude-code-inbox.md) surfaces
+pending message IDs and types at user prompt submission. A Claude Code
+2.1.332 smoke check captured the notice in the model request on two turns and
+verified that the session ID and payload stayed out of the request. The hook
+leaves acknowledgement to the receiver. The next communication milestone is
+to measure delivery at this boundary before defining presence, expiry, or
+selective delivery. Keep task-board additions
 driven by concrete workflow needs.
 
 ## Resume commands
