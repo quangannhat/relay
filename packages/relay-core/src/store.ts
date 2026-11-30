@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite"
 import { Context, Effect, Layer } from "effect"
 import type { McpMetrics, McpToolMetric, RelayEvent, Repository, Task, TaskId } from "./domain.js"
-import type { Agent, AgentSession, CommunicationEvent, CommunicationSnapshot, Mail, Message } from "./communication.js"
+import type { Agent, AgentSession, CommunicationEvent, CommunicationSnapshot, Mail, Message, MessageType } from "./communication.js"
 
 type TaskRow = Omit<Task, "dependencies" | "progress" | "artifacts"> & {
   dependencies: string; progress: string; artifacts: string
@@ -44,7 +44,7 @@ export class Store extends Context.Tag("relay/Store")<Store, {
     readonly agentForSession: (id: string) => Effect.Effect<string | undefined>
     readonly saveMessage: (message: Message) => Effect.Effect<Message>
     readonly getMessage: (id: string) => Effect.Effect<Message | undefined>
-    readonly inbox: (agentId: string, afterId: string | undefined, limit: number) => Effect.Effect<ReadonlyArray<Mail>>
+    readonly inbox: (agentId: string, afterId: string | undefined, limit: number, type?: MessageType) => Effect.Effect<ReadonlyArray<Mail>>
     readonly acknowledge: (agentId: string, messageId: string, now: number) => Effect.Effect<boolean>
     readonly communicationEvents: (afterId: number | undefined, limit: number) => Effect.Effect<ReadonlyArray<CommunicationEvent>>
     readonly communicationSnapshot: () => Effect.Effect<CommunicationSnapshot>
@@ -290,7 +290,7 @@ export const StoreLive = (file = "relay.db") => Layer.scoped(
       })()
       return message
     })
-    const inbox = (agentId: string, afterId: string | undefined, limit: number) => Effect.sync(() => {
+    const inbox = (agentId: string, afterId: string | undefined, limit: number, type?: MessageType) => Effect.sync(() => {
       const cursor = afterId
         ? (db.query("SELECT sequence FROM messages WHERE id = ?").get(afterId) as { sequence: number } | null)?.sequence
         : 0
@@ -298,7 +298,8 @@ export const StoreLive = (file = "relay.db") => Layer.scoped(
       if (cursor === undefined) return []
       return db.query(`SELECT m.*, b.acknowledged_at FROM messages m JOIN mailboxes b ON b.message_id = m.id
         WHERE b.agent_id = ? AND b.acknowledged_at IS NULL AND m.sequence > ?
-        ORDER BY m.sequence LIMIT ?`).all(agentId, cursor, limit)
+          AND (? IS NULL OR m.type = ?)
+        ORDER BY m.sequence LIMIT ?`).all(agentId, cursor, type ?? null, type ?? null, limit)
         .map((row: any) => ({ message: messageFromRow(row), acknowledgedAt: row.acknowledged_at })) as Mail[]
     })
     const acknowledge = (agentId: string, messageId: string, now: number) => Effect.sync(() => db.transaction(() => {

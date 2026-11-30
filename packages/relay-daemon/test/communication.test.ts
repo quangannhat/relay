@@ -36,9 +36,9 @@ it("exchanges correlated messages between independent clients and recovers unrea
       })
     }))
     expect(request.correlationId).toBe(request.id)
-    const runHook = (socketPath = socket) => Bun.spawnSync(
+    const runHook = (socketPath = socket, noticeType = "") => Bun.spawnSync(
       [process.execPath, "packages/relay-daemon/src/integrations/claude-inbox.ts"],
-      { env: { ...process.env, RELAY_SOCKET: socketPath, RELAY_SESSION_ID: bob.id } }
+      { env: { ...process.env, RELAY_SOCKET: socketPath, RELAY_SESSION_ID: bob.id, RELAY_NOTICE_TYPE: noticeType } }
     )
     const notice = runHook()
     expect(notice.exitCode).toBe(0)
@@ -99,7 +99,7 @@ it("exchanges correlated messages between independent clients and recovers unrea
       expect(yield* relay.GetInbox({ sessionId: reconnected.id })).toEqual([])
 
       const moreMail = yield* Effect.forEach([1, 2, 3, 4, 5, 6], number => relay.SendMessage({
-        sessionId: alice.id, to: "bob", type: "message", payload: { number }
+        sessionId: alice.id, to: "bob", type: number === 6 ? "request" : "message", payload: { number }
       }))
       const overflow = runHook()
       expect(overflow.exitCode).toBe(0)
@@ -109,6 +109,14 @@ it("exchanges correlated messages between independent clients and recovers unrea
       expect(JSON.parse(overflowContext.split("\n").at(-1))).toEqual(
         moreMail.slice(0, 5).map(({ id, type }) => ({ id, type }))
       )
+      const filtered = runHook(socket, "request")
+      const filteredContext = JSON.parse(filtered.stdout.toString()).hookSpecificOutput.additionalContext
+      expect(filteredContext).toContain('with type "request"')
+      expect(filteredContext).not.toContain("More messages are pending.")
+      expect(JSON.parse(filteredContext.split("\n").at(-1))).toEqual([{ id: moreMail[5]!.id, type: "request" }])
+      const invalidFilter = runHook(socket, "invalid")
+      expect(invalidFilter.stdout.toString()).toBe("")
+      expect(invalidFilter.stderr.toString()).toContain("RELAY_NOTICE_TYPE")
       const nextPage = yield* relay.GetInbox({ sessionId: bob.id, afterId: moreMail[4]!.id })
       expect(nextPage.map(mail => mail.message.id)).toEqual([moreMail[5]!.id])
       yield* relay.AcknowledgeMessage({ sessionId: bob.id, messageId: moreMail[0]!.id })

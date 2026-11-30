@@ -64,7 +64,7 @@ it("interoperates with the official MCP TypeScript client over stdio", async () 
     expect((await call("wait_for_inbox", { sessionId: sessionB, timeoutMs: 20 })).structuredContent)
       .toEqual({ messages: [] })
     const waitingForMail = call("wait_for_inbox", { sessionId: sessionB, limit: 1, timeoutMs: 5000 })
-    const other = await call("send_message", {
+    await call("send_message", {
       sessionId: sessionB, to: "mcp-a", type: "message", payload: "unrelated mail"
     })
     const sent = await call("send_message", {
@@ -75,6 +75,10 @@ it("interoperates with the official MCP TypeScript client over stdio", async () 
     const mail = await call("get_inbox", { sessionId: sessionB })
     expect((await waitingForMail).structuredContent).toEqual(mail.structuredContent)
     expect((await call("wait_for_inbox", { sessionId: sessionB })).structuredContent).toEqual(mail.structuredContent)
+    expect((await call("get_inbox", { sessionId: sessionB, type: "request" })).structuredContent)
+      .toEqual(mail.structuredContent)
+    expect((await call("wait_for_inbox", { sessionId: sessionB, type: "reply", timeoutMs: 25 })).structuredContent)
+      .toEqual({ messages: [] })
     expect((await call("wait_for_inbox", { sessionId: sessionB, afterId: messageId, timeoutMs: 20 })).structuredContent)
       .toEqual({ messages: [] })
     expect((mail.structuredContent!.messages as Array<{ message: { id: string } }>)[0]!.message.id).toBe(messageId)
@@ -115,7 +119,7 @@ it("interoperates with the official MCP TypeScript client over stdio", async () 
     await Bun.sleep(550)
     expect(await inboxWaitCalls()).toBe(completedWaits)
     const waitingForReply = call("wait_for_inbox", {
-      sessionId: sessionA, afterId: other.structuredContent!.id, timeoutMs: 5000
+      sessionId: sessionA, type: "reply", timeoutMs: 5000
     })
     const answered = await call("reply_message", {
       sessionId: sessionB, replyTo: messageId, payload: { answer: "yes" }

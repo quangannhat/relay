@@ -31,7 +31,7 @@ best-effort low-latency delivery; persisted events are the reconnect path.
 ## Communication foundation
 
 See [ADR 001](./docs/adr-001-communication-foundation.md) for the new
-communication-first direction and incremental plan. Agents are durable logical
+communication-first roadmap and completion status. Agents are durable logical
 identities; registering an agent returns an execution `sessionId`. MCP exposes
 `register_agent`, `discover_agents`, `send_message`, `get_inbox`, `wait_for_inbox`,
 `acknowledge_message`, `reply_message`, `communication_history`,

@@ -1,4 +1,4 @@
-import { InboxWaitTimeout } from "relay-core/communication"
+import { InboxWaitTimeout, MessageType } from "relay-core/communication"
 import { McpServer, Tool, Toolkit } from "@effect/ai"
 import { Effect, Layer, Schema } from "effect"
 import { RelayRpcClient, RelayRpcClientLive } from "relay-daemon/client"
@@ -123,15 +123,16 @@ const ReplyMessage = Tool.make("reply_message", {
 const InboxParameters = {
   ...SessionParameters,
   afterId: Schema.optional(Schema.String),
-  limit: Schema.optional(Schema.Number)
+  limit: Schema.optional(Schema.Number),
+  type: Schema.optional(MessageType)
 }
 
 const GetInbox = Tool.make("get_inbox", {
-  ...Results, description: "Retrieve up to 100 unacknowledged messages; afterId is an optional mailbox cursor. Reading does not acknowledge." + configuredSessionDescription,
+  ...Results, description: "Retrieve up to 100 unacknowledged messages; optionally filter by type or page with afterId. Reading does not acknowledge." + configuredSessionDescription,
   parameters: InboxParameters
 }).annotate(Tool.Readonly, true)
 const WaitForInbox = Tool.make("wait_for_inbox", {
-  ...Results, description: "Wait for unacknowledged mail. Returns an empty messages array on timeout (default 30 seconds)." + configuredSessionDescription,
+  ...Results, description: "Wait for unacknowledged mail, optionally filtered by type. Returns an empty messages array on timeout (default 30 seconds)." + configuredSessionDescription,
   parameters: { ...InboxParameters, timeoutMs: Schema.optional(InboxWaitTimeout) }
 }).annotate(Tool.Readonly, true)
 const AcknowledgeMessage = Tool.make("acknowledge_message", {

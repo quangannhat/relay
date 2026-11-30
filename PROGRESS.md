@@ -8,7 +8,10 @@ this note records the current repository state and the next bounded work.
 
 ## Current state
 
-- Communication-first Phase 0 and Phase 1 foundation: see
+The five-stage communication foundation is complete. See the ADR for the
+completion criteria, evidence, and delivery policies.
+
+- Communication-first foundation: see
   [docs/adr-001-communication-foundation.md](./docs/adr-001-communication-foundation.md).
   A separate `Communication` Effect service stores logical agents, execution
   sessions, immutable messages, mailbox acknowledgements and lifecycle events
@@ -22,8 +25,8 @@ this note records the current repository state and the next bounded work.
   `packages/relay-daemon/test/communication.test.ts`, including daemon restart
   and unread-reply recovery; the official MCP stdio client also exercises the
   communication tools.
-- Verification: `bun run build` and `bun test` (25 passing) after the initial
-  slice; rerun after further edits. Existing task tests continue to pass.
+- Verification: `bun run build` and `bun test` (16 passing) after the
+  selective-delivery change. Existing task tests continue to pass.
 - `wait_for_inbox` returns pending mail immediately or waits for new mail
   until the deadline or cancellation. It subscribes before reading SQLite
   and coalesces notifications in a one-slot buffer. The stdio integration
@@ -167,8 +170,9 @@ The MCP server can now share the hook's configured `RELAY_SESSION_ID`, so
 mailbox tools can operate without prompting the model for a session ID. The
 stdio integration verifies inbox retrieval, acknowledgement, rejection of
 session overrides, and redaction of invalid configured IDs.
-The turn-start notice also flags additional unread mail beyond its first five
-entries and points to the inbox cursor for the next page.
+The turn-start notice flags additional unread mail beyond its first five
+entries and points to the inbox cursor for the next page. Optional
+message-type selection works for MCP reads, waits, and Claude Code notices.
 See the hook guide for the validation details.
 
 ## Resume commands

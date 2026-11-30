@@ -15,6 +15,9 @@ export const AgentSession = Schema.Struct({
   createdAt: Schema.Number
 })
 export type AgentSession = Schema.Schema.Type<typeof AgentSession>
+export const MessageType = Schema.Literal("message", "request", "reply")
+export type MessageType = Schema.Schema.Type<typeof MessageType>
+
 export const Message = Schema.Struct({
   id: Schema.String,
   traceId: Schema.String,
@@ -22,7 +25,7 @@ export const Message = Schema.Struct({
   correlationId: Schema.NullOr(Schema.String),
   from: Schema.String,
   to: Schema.String,
-  type: Schema.Literal("message", "request", "reply"),
+  type: MessageType,
   payload: Schema.Unknown,
   createdAt: Schema.Number
 })
@@ -58,9 +61,9 @@ export class Communication extends Context.Tag("relay/Communication")<Communicat
     Effect.Effect<Message, NotFound | Conflict>
   readonly reply: (sessionId: string, replyTo: string, payload: unknown) =>
     Effect.Effect<Message, NotFound | Conflict>
-  readonly inbox: (sessionId: string, afterId?: string, limit?: number) =>
+  readonly inbox: (sessionId: string, afterId?: string, limit?: number, type?: MessageType) =>
     Effect.Effect<ReadonlyArray<Mail>, NotFound | Conflict>
-  readonly waitForInbox: (sessionId: string, timeoutMs: number, afterId?: string, limit?: number) =>
+  readonly waitForInbox: (sessionId: string, timeoutMs: number, afterId?: string, limit?: number, type?: MessageType) =>
     Effect.Effect<ReadonlyArray<Mail>, NotFound | Conflict>
   readonly acknowledge: (sessionId: string, messageId: string) =>
     Effect.Effect<boolean, NotFound | Conflict>
@@ -88,7 +91,7 @@ export const CommunicationLive = Layer.effect(Communication, Effect.gen(function
     },
     catch: () => new Conflict({ message: "payload must be JSON and at most 65536 characters" })
   })
-  const inboxReader = (sessionId: string, afterId?: string, limit?: number) => Effect.gen(function* () {
+  const inboxReader = (sessionId: string, afterId?: string, limit?: number, type?: MessageType) => Effect.gen(function* () {
     const agentId = yield* agentFor(sessionId)
     if (afterId) {
       const cursor = yield* store.getMessage(afterId)
@@ -96,7 +99,7 @@ export const CommunicationLive = Layer.effect(Communication, Effect.gen(function
         return yield* Effect.fail(new NotFound({ entity: "mail cursor", id: afterId }))
     }
     const count = yield* bounded(limit)
-    return store.inbox(agentId, afterId, count)
+    return store.inbox(agentId, afterId, count, type)
   })
   const saveMessage = (message: Message) => store.saveMessage(message).pipe(
     Effect.tap(() => PubSub.publish(inboxChanges, undefined)),
@@ -132,9 +135,9 @@ export const CommunicationLive = Layer.effect(Communication, Effect.gen(function
         payload: content, createdAt: Date.now()
       })
     }),
-    inbox: (sessionId, afterId, limit) => Effect.flatten(inboxReader(sessionId, afterId, limit)),
-    waitForInbox: (sessionId, timeoutMs, afterId, limit) => Effect.scoped(Effect.gen(function* () {
-      const read = yield* inboxReader(sessionId, afterId, limit)
+    inbox: (sessionId, afterId, limit, type) => Effect.flatten(inboxReader(sessionId, afterId, limit, type)),
+    waitForInbox: (sessionId, timeoutMs, afterId, limit, type) => Effect.scoped(Effect.gen(function* () {
+      const read = yield* inboxReader(sessionId, afterId, limit, type)
       // Subscribe before reading. A single queued signal suffices because each read
       // sees all committed mail and the mailbox is the source of truth.
       const changes = yield* PubSub.subscribe(inboxChanges)

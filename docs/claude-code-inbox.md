@@ -5,7 +5,11 @@ start of a user turn. It adds the IDs and types of up to five unread messages
 to that turn's context. The model can use the Relay MCP `inspect_message`
 tool to read a message when it is relevant. If more than five messages are
 pending, the notice points to `get_inbox(afterId)`. Use the last listed ID
-as the cursor to see the next page.
+as the cursor to see the next page. Set `RELAY_NOTICE_TYPE` to `message`,
+`request`, or `reply` in Claude Code's environment to limit notices to that
+type. Keep the same type on each paged `get_inbox` call. The MCP tools
+`get_inbox` and `wait_for_inbox` accept an optional `type` independently
+of the hook. An unfiltered inbox read can still retrieve all unread mail.
 
 1. Start the Relay daemon and configure Relay as an MCP server in Claude Code.
 2. Register the receiving agent through Relay. Set `RELAY_SESSION_ID` to the

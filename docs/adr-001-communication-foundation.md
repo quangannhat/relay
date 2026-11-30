@@ -1,6 +1,6 @@
 # ADR 001: Durable communication beside task coordination
 
-Status: accepted for the first vertical slice (2026-11-30)
+Status: accepted and implemented (2026-11-30)
 
 ## Context and decision
 
@@ -31,7 +31,7 @@ make a task, repository, model, or harness mandatory for messaging.
   The first reply emits `RequestResolved` for its parent in the same transaction;
   later replies remain possible and retain the same correlation.
   Reading is not acknowledgement or proof of processing.
-- Inbox retrieval is ordered by creation/ID, bounded, and repeatable until
+- Inbox retrieval is ordered by durable insertion sequence, bounded, and repeatable until
   explicit acknowledgement. History and lifecycle events are cursor-based
   and bounded for human inspection; message lookup exposes immutable content.
   JSON payloads are limited to 65,536 characters. Disconnection does not
@@ -57,14 +57,27 @@ cancellable inbox wait (level 2). Harness adapters must own any level 3
 execution-boundary delivery. The core must not interpret messages as instructions or invoke
 shell commands. No external telemetry service is required.
 
-## Incremental plan
+## Roadmap completion
 
-1. Persist agents, sessions, messages, mailbox state and lifecycle events;
-   implement register, discover, send, inbox, acknowledge, reply and trace.
-2. Add typed daemon RPC and MCP explicit tools; test two clients, recovery,
-   correlation and task regression.
-3. Add cancellable inbox waits with subscribe-before-read and a bounded
-   notification buffer. Validate a message exchange between real independent
-   harness sessions.
-4. Add timeline/pending-request TUI views, measurements, selective delivery
-   and debugger controls only after actual communication usage validates them.
+| Stage | Delivered and verified |
+| --- | --- |
+| 1. Communication primitives | Durable agents and sessions, direct messages, requests, replies, and explicit acknowledgement in SQLite. |
+| 2. Delivery and recovery | Typed daemon RPC and MCP, cancellable inbox waits, and restart tests that recover unread mail. |
+| 3. Cross-harness exchange | OpenCode and Claude Code selected Relay tools through their real MCP clients and exchanged a correlated request and reply using a local model. |
+| 4. Communication visibility | TUI lifecycle timeline and pending requests, MCP history and trace inspection, and measurements of turn-start notice overhead. |
+| 5. Harness-boundary delivery | An opt-in Claude Code hook surfaces pending notices at user prompt submission, with optional message-type selection and a cursor for the next page. A configured MCP session supports reading and explicitly acknowledging a notice in the same turn. |
+
+The hook delegates delivery timing to Claude Code and shares its session with
+the MCP server when configured. Notice selection filters on message type
+without changing mailbox state. The recipient makes the acknowledgement
+explicitly. The local Qwen test successfully completed the loop when the
+user prompt named `acknowledge_message`. Generic prompts did not reliably
+invoke that tool. The [hook guide](./claude-code-inbox.md) records the test
+conditions and measurements.
+
+The validated workflows use registration as durable identity, keep unread
+mail across disconnects, and deliver notice context when the user starts a
+turn. Presence leases, automatic expiry, unsolicited background wake-up, and
+exactly-once processing are future extensions. They need workflows that can
+define when a recipient is online, when a message is safe to discard, or
+when a harness is authorized to start work on its own.
