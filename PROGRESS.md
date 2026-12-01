@@ -1,10 +1,81 @@
 # Relay implementation progress
 
-Last updated: 2026-11-30
+Last updated: 2026-12-01
 
 Use this file as the pickup note for future sessions. The project brief and
 implementation roadmap are in the conversation that initiated the project;
 this note records the current repository state and the next bounded work.
+
+## Next development phase
+
+### Verified branch audit
+
+- `feat/communication-foundation` at `9434c6e` built and passed all
+  16 tests with Bun 1.4.5 before this change. The daemon tests cover
+  correlation and restart recovery. The MCP test covers cancelling an
+  inbox wait. Previous model and hook experiments are historical results.
+- `feat/relay-bench` at `d7eff63` built and passed all 23 tests in an
+  isolated checkout. Its compiled CLI ran `--help`. The tests exercise
+  task-based coordination and the CLI. No model efficiency claim follows
+  from the branch tests.
+- The benchmark branch has reusable seeded fixture generation and graders
+  (`scripts/bench/services.ts`, `handoff.ts`, `fanout.ts`), run isolation,
+  outer wall-clock timing and JSONL output (`run.ts`), and a Claude Code
+  transcript parser (`usage.ts`) that deduplicates usage by model message
+  ID. Its `direct` arm uses a model coordinator to forward a full catalog.
+  Its Relay arms use task artifacts or the task CLI. Adapt the pieces
+  rather than merging either path into the communication protocol.
+- Confirmed on the foundation branch: a status-only task update with omitted
+  title and description failed with a SQLite `NOT NULL` violation. The
+  benchmark branch includes a tested fix to evaluate separately. The
+  foundation README also advertises binary scripts that only exist on the
+  benchmark branch.
+- Risks confirmed in source: MCP token estimates rebuild the task/event
+  snapshot on each tool call. Communication TUI views poll every two
+  seconds. Session IDs are local bearer credentials and re-registering a
+  known agent ID issues a fresh session. Trace and message inspection
+  are available to local RPC clients. Treat access to the daemon socket
+  as trusted and treat received content as external data.
+
+### Prioritized implementation
+
+1. **Reliability.** Implemented optional idempotency keys for sends and replies
+   across MCP, RPC, and SQLite. The transaction associates the key with the
+   sender and the original message. Equivalent retry returns that message.
+   The integration tests discard a send response, retry from independent
+   clients, verify concurrent reads and acknowledgements, and replay
+   after a restart with new sessions. The post-change build and all 16 tests
+   passed. A separate upgrade check reopened a database written by the
+   baseline revision and verified old mail and sessions before a keyed send
+   and replay. Next, evaluate whether a recipient
+   needs an opt-in processing lease based on real concurrent consumers.
+   Keep retrieval and acknowledgement separate until processing semantics
+   can be verified. Address the confirmed task patch defect independently.
+2. **Benchmark.** Port fixture seeding, grading, transcript accounting, and
+   isolated trial orchestration first. Compare independent agents using
+   shared work artifacts, a conventional model coordinator that forwards
+   handoffs, and independently launched agents using Relay messages.
+   Pilot implementation followed by review, then add dependent components,
+   partial handoffs, and information requests. Use the same repository
+   snapshots, role instructions, tool budgets, model versions, sampling
+   parameters, and per-trial seeds wherever the comparison permits.
+   Record exact prompts and harness configs, interleave arms using the same
+   fixture seeds, and predeclare repeated-trial counts and graders. Log
+   actual model input, cache and output counts, model requests and tool
+   calls across all participants, wall-clock time, communication events and
+   overhead, correctness, timeouts, and recovery outcomes. Keep failed runs
+   and missing measurements visible. Report Relay's character-based
+   estimates separately from measured provider usage.
+3. **Harness lifecycle.** Use an inbox wait while a client can explicitly
+   idle. Probe safe between-request and execution boundaries with captured
+   Claude Code and OpenCode requests. An active tool can continue to run.
+   A disconnected agent remains reachable through its durable mailbox.
+   Prototype event-driven delivery where the harness exposes a hook and
+   keep background inference out of these experiments.
+4. **Observability.** Start with read-only trace inspection, payloads, and
+   durable acknowledgement and first-reply timing. Verify trace navigation
+   and pending states through the daemon and terminal integration tests.
+   Distinguish MCP estimates from actual model usage when exposing metrics.
 
 ## Current state
 

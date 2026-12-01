@@ -109,16 +109,19 @@ const RegisterAgent = Tool.make("register_agent", {
 const DiscoverAgents = Tool.make("discover_agents", {
   ...Results, description: "List registered logical agents; registration does not imply live presence."
 }).annotate(Tool.Readonly, true)
+const IdempotencyKey = Schema.optional(Schema.String.annotations({
+  description: "Stable key for one logical operation. Reuse it with the same arguments when retrying an uncertain result."
+}))
 const SendMessage = Tool.make("send_message", {
   ...Results, description: "Persist a direct message or request without a task. Does not wake the recipient." + configuredSessionDescription,
   parameters: {
     ...SessionParameters, to: Schema.String,
-    type: Schema.Literal("message", "request"), payload: Schema.Unknown
+    type: Schema.Literal("message", "request"), payload: Schema.Unknown, idempotencyKey: IdempotencyKey
   }
 })
 const ReplyMessage = Tool.make("reply_message", {
   ...Results, description: "Reply to a request addressed to your agent; correlation and trace are derived automatically." + configuredSessionDescription,
-  parameters: { ...SessionParameters, replyTo: Schema.String, payload: Schema.Unknown }
+  parameters: { ...SessionParameters, replyTo: Schema.String, payload: Schema.Unknown, idempotencyKey: IdempotencyKey }
 })
 const InboxParameters = {
   ...SessionParameters,

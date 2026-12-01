@@ -67,9 +67,12 @@ it("interoperates with the official MCP TypeScript client over stdio", async () 
     await call("send_message", {
       sessionId: sessionB, to: "mcp-a", type: "message", payload: "unrelated mail"
     })
-    const sent = await call("send_message", {
-      sessionId: sessionA, to: "mcp-b", type: "request", payload: { question: "ready?" }
-    })
+    const requestInput = {
+      sessionId: sessionA, to: "mcp-b", type: "request", payload: { question: "ready?" },
+      idempotencyKey: "ready-request"
+    }
+    const sent = await call("send_message", requestInput)
+    expect((await call("send_message", requestInput)).structuredContent).toEqual(sent.structuredContent)
     expect(sent.isError).toBe(false)
     const messageId = sent.structuredContent!.id as string
     const mail = await call("get_inbox", { sessionId: sessionB })
@@ -121,9 +124,12 @@ it("interoperates with the official MCP TypeScript client over stdio", async () 
     const waitingForReply = call("wait_for_inbox", {
       sessionId: sessionA, type: "reply", timeoutMs: 5000
     })
-    const answered = await call("reply_message", {
-      sessionId: sessionB, replyTo: messageId, payload: { answer: "yes" }
-    })
+    const answerInput = {
+      sessionId: sessionB, replyTo: messageId, payload: { answer: "yes" },
+      idempotencyKey: "ready-reply"
+    }
+    const answered = await call("reply_message", answerInput)
+    expect((await call("reply_message", answerInput)).structuredContent).toEqual(answered.structuredContent)
     expect(answered.structuredContent!.correlationId).toBe(messageId)
     expect((await waitingForReply).structuredContent).toEqual({
       messages: [{ message: answered.structuredContent, acknowledgedAt: null }]

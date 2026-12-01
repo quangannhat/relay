@@ -25,11 +25,11 @@ export const RelayRpc = RpcGroup.make(
   }),
   Rpc.make("DiscoverAgents", { success: Schema.Array(Agent) }),
   Rpc.make("SendMessage", {
-    payload: { sessionId: Schema.String, to: Schema.String, type: Schema.Literal("message", "request"), payload: Schema.Unknown },
+    payload: { sessionId: Schema.String, to: Schema.String, type: Schema.Literal("message", "request"), payload: Schema.Unknown, idempotencyKey: Schema.optional(Schema.String) },
     success: Message, error: RelayRpcError
   }),
   Rpc.make("ReplyMessage", {
-    payload: { sessionId: Schema.String, replyTo: Schema.String, payload: Schema.Unknown },
+    payload: { sessionId: Schema.String, replyTo: Schema.String, payload: Schema.Unknown, idempotencyKey: Schema.optional(Schema.String) },
     success: Message, error: RelayRpcError
   }),
   Rpc.make("GetInbox", {

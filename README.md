@@ -43,6 +43,13 @@ with pending mail or wait for incoming mail. The wait defaults to 30 seconds,
 accepts up to 5 minutes, and returns `{ messages: [] }` on timeout. Cancel the
 request to stop waiting early. Explicit retrieval does not
 wake an agent, inject context, or prove that a delivered message was processed.
+Use the optional `idempotencyKey` on `send_message` and `reply_message` when
+a caller may need to retry. Generate and retain one key per intended write.
+Retry with the same key, recipient or request ID, message type, and JSON
+payload. Relay returns the original message even after a daemon restart or
+a new session for the same agent. A key reused for different contents
+returns a conflict. Keys must contain 1–128 characters and cannot be blank.
+
 Session IDs are local bearer capabilities, not secure multi-user credentials.
 Claude Code can optionally surface pending message IDs at the start of a user
 turn with the [Relay inbox hook](./docs/claude-code-inbox.md).

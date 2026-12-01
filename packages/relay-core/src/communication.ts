@@ -57,9 +57,9 @@ export const InboxWaitTimeout = Schema.Int.pipe(Schema.between(1, 300_000))
 export class Communication extends Context.Tag("relay/Communication")<Communication, {
   readonly register: (agentId: string, name: string) => Effect.Effect<AgentSession, Conflict>
   readonly discover: () => Effect.Effect<ReadonlyArray<Agent>>
-  readonly send: (sessionId: string, to: string, type: "message" | "request", payload: unknown) =>
+  readonly send: (sessionId: string, to: string, type: "message" | "request", payload: unknown, idempotencyKey?: string) =>
     Effect.Effect<Message, NotFound | Conflict>
-  readonly reply: (sessionId: string, replyTo: string, payload: unknown) =>
+  readonly reply: (sessionId: string, replyTo: string, payload: unknown, idempotencyKey?: string) =>
     Effect.Effect<Message, NotFound | Conflict>
   readonly inbox: (sessionId: string, afterId?: string, limit?: number, type?: MessageType) =>
     Effect.Effect<ReadonlyArray<Mail>, NotFound | Conflict>
@@ -101,17 +101,23 @@ export const CommunicationLive = Layer.effect(Communication, Effect.gen(function
     const count = yield* bounded(limit)
     return store.inbox(agentId, afterId, count, type)
   })
-  const saveMessage = (message: Message) => store.saveMessage(message).pipe(
-    Effect.tap(() => PubSub.publish(inboxChanges, undefined)),
-    Effect.uninterruptible
-  )
+  const saveMessage = (message: Message, idempotencyKey?: string) => {
+    if (idempotencyKey !== undefined && (!idempotencyKey.trim() || idempotencyKey.length > 128)) {
+      return Effect.fail(new Conflict({ message: "idempotencyKey must contain 1 to 128 characters and cannot be blank" }))
+    }
+    return store.saveMessage(message, idempotencyKey).pipe(
+      Effect.tap(({ inserted }) => inserted ? PubSub.publish(inboxChanges, undefined) : Effect.void),
+      Effect.map(({ message }) => message),
+      Effect.uninterruptible
+    )
+  }
   return Communication.of({
     register: (agentId, name) => Effect.gen(function* () {
       if (!agentId.trim() || !name.trim()) return yield* Effect.fail(new Conflict({ message: "agent ID and name are required" }))
       return yield* store.registerAgent(agentId, name, `S-${randomUUID()}`, Date.now())
     }),
     discover: () => store.listAgents(),
-    send: (sessionId, to, type, payload) => Effect.gen(function* () {
+    send: (sessionId, to, type, payload, idempotencyKey) => Effect.gen(function* () {
       const from = yield* agentFor(sessionId)
       const content = yield* checkedPayload(payload)
       const recipient = yield* store.getAgent(to)
@@ -120,9 +126,9 @@ export const CommunicationLive = Layer.effect(Communication, Effect.gen(function
       return yield* saveMessage({
         id, traceId: id, causationId: null, correlationId: type === "request" ? id : null,
         from, to, type, payload: content, createdAt: Date.now()
-      })
+      }, idempotencyKey)
     }),
-    reply: (sessionId, replyTo, payload) => Effect.gen(function* () {
+    reply: (sessionId, replyTo, payload, idempotencyKey) => Effect.gen(function* () {
       const from = yield* agentFor(sessionId)
       const content = yield* checkedPayload(payload)
       const parent = yield* store.getMessage(replyTo)
@@ -133,7 +139,7 @@ export const CommunicationLive = Layer.effect(Communication, Effect.gen(function
         id: `M-${randomUUID()}`, traceId: parent.traceId, causationId: parent.id,
         correlationId: parent.correlationId, from, to: parent.from, type: "reply",
         payload: content, createdAt: Date.now()
-      })
+      }, idempotencyKey)
     }),
     inbox: (sessionId, afterId, limit, type) => Effect.flatten(inboxReader(sessionId, afterId, limit, type)),
     waitForInbox: (sessionId, timeoutMs, afterId, limit, type) => Effect.scoped(Effect.gen(function* () {

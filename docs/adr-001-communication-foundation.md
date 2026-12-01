@@ -30,15 +30,25 @@ make a task, repository, model, or harness mandatory for messaging.
   Acknowledging atomically changes state and emits `MessageAcknowledged`.
   The first reply emits `RequestResolved` for its parent in the same transaction;
   later replies remain possible and retain the same correlation.
-  Reading is not acknowledgement or proof of processing.
+- A send or reply can carry an optional idempotency key. SQLite scopes the
+  key to the durable sender identity and commits it with the message,
+  mailbox row, and events. Equivalent retries return the original message
+  without writing another event or waking inbox waiters. Reusing the key
+  for a different recipient, type, reply target, or JSON payload conflicts.
+  This works across sessions and restarts. Callers must retain the key
+  before attempting a write whose outcome may be uncertain.
 - Inbox retrieval is ordered by durable insertion sequence, bounded, and repeatable until
   explicit acknowledgement. History and lifecycle events are cursor-based
   and bounded for human inspection; message lookup exposes immutable content.
   JSON payloads are limited to 65,536 characters. Disconnection does not
   remove unread mail.
-- Delivery is **at least once by retrieval**: duplicate reads are expected,
-  stable IDs allow idempotent consumers. The first slice does not implement
-  dispatch, push inference, expiry, retries, or exactly-once processing.
+- Concurrent reads and waits can return the same pending message. Retrieval
+  leaves mailbox state unchanged and supplies no proof of processing.
+  Processing happens in the recipient. Acknowledgement is an explicit,
+  atomic update that clears the message for all sessions of the recipient.
+  The first acknowledgement succeeds and subsequent acknowledgements return
+  false. Stable IDs let consumers deduplicate their own work. Keyed write
+  retries and acknowledgement do not guarantee exactly-once processing.
 
 ## Boundaries and risks
 

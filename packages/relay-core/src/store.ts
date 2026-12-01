@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite"
 import { Context, Effect, Layer } from "effect"
+import { Conflict } from "./errors.js"
 import type { McpMetrics, McpToolMetric, RelayEvent, Repository, Task, TaskId } from "./domain.js"
 import type { Agent, AgentSession, CommunicationEvent, CommunicationSnapshot, Mail, Message, MessageType } from "./communication.js"
 
@@ -42,7 +43,8 @@ export class Store extends Context.Tag("relay/Store")<Store, {
     readonly listAgents: () => Effect.Effect<ReadonlyArray<Agent>>
     readonly getAgent: (id: string) => Effect.Effect<Agent | undefined>
     readonly agentForSession: (id: string) => Effect.Effect<string | undefined>
-    readonly saveMessage: (message: Message) => Effect.Effect<Message>
+    readonly saveMessage: (message: Message, idempotencyKey?: string) =>
+      Effect.Effect<{ message: Message; inserted: boolean }, Conflict>
     readonly getMessage: (id: string) => Effect.Effect<Message | undefined>
     readonly inbox: (agentId: string, afterId: string | undefined, limit: number, type?: MessageType) => Effect.Effect<ReadonlyArray<Mail>>
     readonly acknowledge: (agentId: string, messageId: string, now: number) => Effect.Effect<boolean>
@@ -94,6 +96,12 @@ export const StoreLive = (file = "relay.db") => Layer.scoped(
           trace_id TEXT NOT NULL, causation_id TEXT, correlation_id TEXT,
           sender TEXT NOT NULL REFERENCES agents(id), recipient TEXT NOT NULL REFERENCES agents(id),
           type TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS message_idempotency (
+          sender TEXT NOT NULL REFERENCES agents(id),
+          key TEXT NOT NULL,
+          message_id TEXT NOT NULL REFERENCES messages(id),
+          PRIMARY KEY (sender, key)
         );
         CREATE INDEX IF NOT EXISTS messages_reply_parent
           ON messages(causation_id) WHERE type = 'reply';
@@ -273,12 +281,31 @@ export const StoreLive = (file = "relay.db") => Layer.scoped(
     const appendCommunicationEvent = (type: CommunicationEvent["type"], message: Message, agentId: string, now: number) =>
       db.query("INSERT INTO communication_events (type, message_id, trace_id, agent_id, created_at) VALUES (?, ?, ?, ?, ?)")
         .run(type, message.id, message.traceId, agentId, now)
-    const saveMessage = (message: Message) => Effect.sync(() => {
-      db.transaction(() => {
+    const saveMessage = (message: Message, idempotencyKey?: string) => Effect.suspend(() => {
+      const result = db.transaction(() => {
+        if (idempotencyKey !== undefined) {
+          const row = db.query(`
+            SELECT m.* FROM message_idempotency AS k
+            JOIN messages AS m ON m.id = k.message_id
+            WHERE k.sender = ? AND k.key = ?
+          `).get(message.from, idempotencyKey)
+          if (row) {
+            const previous = messageFromRow(row)
+            const matches = previous.to === message.to &&
+              previous.type === message.type &&
+              previous.causationId === message.causationId &&
+              Bun.deepEquals(previous.payload, message.payload, true)
+            return matches ? { message: previous, inserted: false } : undefined
+          }
+        }
         db.query(`INSERT INTO messages
           (id, trace_id, causation_id, correlation_id, sender, recipient, type, payload, created_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(message.id, message.traceId, message.causationId,
           message.correlationId, message.from, message.to, message.type, JSON.stringify(message.payload), message.createdAt)
+        if (idempotencyKey !== undefined) {
+          db.query("INSERT INTO message_idempotency (sender, key, message_id) VALUES (?, ?, ?)")
+            .run(message.from, idempotencyKey, message.id)
+        }
         db.query("INSERT INTO mailboxes VALUES (?, ?, NULL)").run(message.id, message.to)
         appendCommunicationEvent("MessagePersisted", message, message.from, message.createdAt)
         if (message.type === "reply" && message.causationId &&
@@ -287,8 +314,11 @@ export const StoreLive = (file = "relay.db") => Layer.scoped(
           const original = db.query("SELECT * FROM messages WHERE id = ?").get(message.causationId)
           if (original) appendCommunicationEvent("RequestResolved", messageFromRow(original), message.from, message.createdAt)
         }
-      })()
-      return message
+        return { message, inserted: true }
+      }).immediate()
+      return result
+        ? Effect.succeed(result)
+        : Effect.fail(new Conflict({ message: "idempotencyKey was already used for a different message" }))
     })
     const inbox = (agentId: string, afterId: string | undefined, limit: number, type?: MessageType) => Effect.sync(() => {
       const cursor = afterId

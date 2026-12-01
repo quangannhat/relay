@@ -29,12 +29,30 @@ it("exchanges correlated messages between independent clients and recovers unrea
   try {
     const alice = await client(relay => ready(relay.RegisterAgent({ agentId: "alice", name: "Alice" })))
     const bob = await client(relay => relay.RegisterAgent({ agentId: "bob", name: "Bob" }))
-    const request = await client(relay => Effect.gen(function* () {
+    const send = {
+      sessionId: alice.id, to: "bob", type: "request" as const,
+      payload: { question: "status?", options: ["brief"] }, idempotencyKey: "status-request"
+    }
+    // Discard the RPC response, then observe the committed message as the recipient.
+    const [{ message: request }] = await client(relay => Effect.gen(function* () {
       expect((yield* relay.DiscoverAgents(undefined)).map(agent => agent.id)).toEqual(["alice", "bob"])
-      return yield* relay.SendMessage({
-        sessionId: alice.id, to: "bob", type: "request", payload: { question: "status?" }
-      })
+      yield* relay.SendMessage(send, { discard: true })
+      return yield* relay.WaitForInbox({ sessionId: bob.id, timeoutMs: 2000 })
     }))
+    const sends = await Promise.all([
+      client(relay => relay.SendMessage(send)),
+      client(relay => relay.SendMessage({ ...send, payload: { options: ["brief"], question: "status?" } }))
+    ])
+    expect(sends).toEqual([request, request])
+    const recipientReads = await Promise.all([
+      client(relay => relay.GetInbox({ sessionId: bob.id })),
+      client(relay => relay.GetInbox({ sessionId: bob.id }))
+    ])
+    expect(recipientReads.map(mail => mail.map(item => item.message.id))).toEqual([[request.id], [request.id]])
+    const changed = await client(relay => relay.SendMessage({ ...send, payload: "changed" }).pipe(Effect.either))
+    expect(changed._tag === "Left" && changed.left._tag).toBe("Conflict")
+    const invalid = await client(relay => relay.SendMessage({ ...send, idempotencyKey: " " }).pipe(Effect.either))
+    expect(invalid._tag === "Left" && invalid.left._tag).toBe("Conflict")
     expect(request.correlationId).toBe(request.id)
     const runHook = (socketPath = socket, noticeType = "") => Bun.spawnSync(
       [process.execPath, "packages/relay-daemon/src/integrations/claude-inbox.ts"],
@@ -51,7 +69,11 @@ it("exchanges correlated messages between independent clients and recovers unrea
     expect(unavailable.exitCode).toBe(0)
     expect(unavailable.stdout.toString()).toBe("")
     expect(unavailable.stderr.toString()).toContain("Relay inbox notification unavailable.")
-    const reply = await client(relay => Effect.gen(function* () {
+    const replyInput = {
+      sessionId: bob.id, replyTo: request.id, payload: { answer: "ready" },
+      idempotencyKey: "status-request"
+    }
+    await client(relay => Effect.gen(function* () {
       const inbox = yield* relay.GetInbox({ sessionId: bob.id, limit: 1 })
       expect(inbox.map(mail => mail.message.id)).toEqual([request.id])
       expect((yield* relay.GetInbox({ sessionId: bob.id }))[0]?.message.id).toBe(request.id)
@@ -63,16 +85,23 @@ it("exchanges correlated messages between independent clients and recovers unrea
       expect(wrongReply._tag).toBe("Left")
       const denied = yield* relay.AcknowledgeMessage({ sessionId: alice.id, messageId: request.id }).pipe(Effect.either)
       expect(denied._tag).toBe("Left")
-      expect(yield* relay.AcknowledgeMessage({ sessionId: bob.id, messageId: request.id })).toBe(true)
-      expect(yield* relay.AcknowledgeMessage({ sessionId: bob.id, messageId: request.id })).toBe(false)
+      const ack = { sessionId: bob.id, messageId: request.id }
+      const acknowledgements = yield* Effect.all([
+        relay.AcknowledgeMessage(ack), relay.AcknowledgeMessage(ack)
+      ], { concurrency: "unbounded" })
+      expect(acknowledgements.sort()).toEqual([false, true])
       expect(runHook().stdout.toString()).toBe("")
       const pending = yield* relay.CommunicationSnapshot(undefined)
       expect(pending.pendingRequests).toEqual([{
         id: request.id, from: "alice", to: "bob", createdAt: request.createdAt
       }])
       expect(pending.events.map(event => event.type)).toEqual(["MessageAcknowledged", "MessagePersisted"])
-      return yield* relay.ReplyMessage({ sessionId: bob.id, replyTo: request.id, payload: { answer: "ready" } })
     }))
+    const [reply, repeatedReply] = await Promise.all([
+      client(relay => relay.ReplyMessage(replyInput)),
+      client(relay => relay.ReplyMessage(replyInput))
+    ])
+    expect(repeatedReply).toEqual(reply)
     expect(reply.traceId).toBe(request.traceId)
     expect(reply.causationId).toBe(request.id)
     expect(reply.correlationId).toBe(request.id)
@@ -80,6 +109,10 @@ it("exchanges correlated messages between independent clients and recovers unrea
     daemon = start()
     await client(relay => Effect.gen(function* () {
       const reconnected = yield* ready(relay.RegisterAgent({ agentId: "alice", name: "Alice" }))
+      const reconnectedBob = yield* relay.RegisterAgent({ agentId: "bob", name: "Bob" })
+      expect(yield* relay.SendMessage({ ...send, sessionId: reconnected.id })).toEqual(request)
+      expect(yield* relay.ReplyMessage({ ...replyInput, sessionId: reconnectedBob.id })).toEqual(reply)
+      expect(yield* relay.GetInbox({ sessionId: bob.id })).toEqual([])
       const inbox = yield* relay.GetInbox({ sessionId: reconnected.id })
       expect(inbox.map(mail => mail.message.id)).toEqual([reply.id])
       const snapshot = yield* relay.CommunicationSnapshot(undefined)
