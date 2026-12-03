@@ -277,3 +277,12 @@ SQLite except for the explicit restart/recovery test.
   without losing missed durable events.
 - The stdio smoke check confirmed initialize, repository registration, and
   repository listing. Logs must remain on stderr.
+
+## OpenCode wake delivery spike
+
+The OpenCode 1.19.6 legacy status endpoint reported busy and idle correctly
+in a held-turn test. The legacy prompt endpoint admitted a second user
+message into the active transcript. Native queued prompt admission worked,
+but the fixture model was unavailable in that runtime, so its turn-boundary
+behavior and MCP path remain unverified. Watcher implementation is paused
+at Step 0. See [ADR 002](./docs/adr-002-wake-delivery.md).
